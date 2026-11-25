@@ -1,0 +1,106 @@
+<?php
+
+namespace Tests\Feature;
+
+use App\Horus\ClienteHorus;
+use App\Horus\ErroHorus;
+use Illuminate\Http\Client\Request;
+use Illuminate\Support\Facades\Http;
+use Tests\TestCase;
+
+class ClienteHorusTest extends TestCase
+{
+    private array $esperas = [];
+
+    private function cliente(): ClienteHorus
+    {
+        return new ClienteHorus('https://horus.teste/api/integracao/v1', 'horus_test_x', 10, [5, 30], function (int $s) {
+            $this->esperas[] = $s;
+        });
+    }
+
+    private function resposta(int $total, array $resultados = []): array
+    {
+        return ['total' => $total, 'created' => $total - count($resultados), 'updated' => 0, 'unchanged' => 0, 'errors' => count($resultados), 'results' => $resultados];
+    }
+
+    public function test_divide_em_lotes_com_chave_por_lote_e_soma_os_recusados(): void
+    {
+        Http::fake([
+            '*' => Http::sequence()
+                ->push($this->resposta(2))
+                ->push($this->resposta(1, [['item' => 1, 'codigo_externo' => 'P3', 'result' => 'error', 'message' => 'Sem descrição.']])),
+        ]);
+
+        $r = $this->cliente()->enviar('produtos', [['codigo_externo' => 'P1'], ['codigo_externo' => 'P2'], ['codigo_externo' => 'P3']], 2, prefixoChave: 'carga');
+
+        $this->assertSame(3, $r->total);
+        $this->assertSame(2, $r->criados);
+        $this->assertSame([['codigo' => 'P3', 'mensagem' => 'Sem descrição.', 'item' => ['codigo_externo' => 'P3']]], $r->recusados);
+
+        $chaves = [];
+        Http::assertSent(function (Request $req) use (&$chaves) {
+            $chaves[] = $req->header('Idempotency-Key')[0];
+
+            return $req->method() === 'PUT' && $req->url() === 'https://horus.teste/api/integracao/v1/produtos'
+                && $req->hasHeader('Authorization', 'Bearer horus_test_x');
+        });
+        $this->assertSame(['carga-1', 'carga-2'], $chaves);
+    }
+
+    public function test_429_respeita_retry_after_e_5xx_repete_com_a_mesma_chave(): void
+    {
+        Http::fake([
+            '*' => Http::sequence()
+                ->push(['title' => 'Muitas'], 429, ['Retry-After' => '7'])
+                ->push(['title' => 'Erro'], 503)
+                ->push($this->resposta(1)),
+        ]);
+
+        $r = $this->cliente()->enviar('estoques', [['codigo_externo_produto' => 'P1', 'disponivel' => 1]], 500, prefixoChave: 'e');
+
+        $this->assertSame(1, $r->criados);
+        $this->assertSame([7, 30], $this->esperas);
+        $chaves = [];
+        Http::assertSent(function (Request $req) use (&$chaves) {
+            $chaves[] = $req->header('Idempotency-Key')[0];
+
+            return true;
+        });
+        $this->assertSame(['e-1', 'e-1', 'e-1'], $chaves);
+    }
+
+    public function test_401_e_403_param_na_hora(): void
+    {
+        Http::fake(['*' => Http::response(['title' => 'Proibido', 'detail' => 'Falta o escopo estoque:escrever.'], 403)]);
+
+        try {
+            $this->cliente()->enviar('estoques', [['codigo_externo_produto' => 'P1']], 500);
+            $this->fail('Deveria parar.');
+        } catch (ErroHorus $e) {
+            $this->assertSame(403, $e->status);
+            $this->assertStringContainsString('Falta o escopo estoque:escrever.', $e->getMessage());
+        }
+        Http::assertSentCount(1);
+        $this->assertSame([], $this->esperas);
+    }
+
+    public function test_tentativas_esgotadas_desistem(): void
+    {
+        Http::fake(['*' => Http::response([], 500)]);
+
+        $this->expectException(ErroHorus::class);
+        $this->cliente()->enviar('lojas', [['codigo_externo' => 'L1']], 500);
+    }
+
+    public function test_simulacao_usa_dry_run_e_lista_vazia_nao_chama(): void
+    {
+        Http::fake(['*' => Http::response($this->resposta(1))]);
+
+        $this->cliente()->enviar('lojas', [], 500);
+        Http::assertNothingSent();
+
+        $this->cliente()->enviar('lojas', [['codigo_externo' => 'L1']], 500, simular: true);
+        Http::assertSent(fn (Request $req) => str_ends_with($req->url(), '/lojas?dry_run=1'));
+    }
+}

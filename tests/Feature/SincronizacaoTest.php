@@ -1,0 +1,143 @@
+<?php
+
+namespace Tests\Feature;
+
+use App\Erp\FonteErp;
+use App\Erp\Winthor\WinthorFonte;
+use App\Horus\ClienteHorus;
+use App\Horus\ErroHorus;
+use App\Sincronizacao\Estado;
+use App\Sincronizacao\Sincronizador;
+use Carbon\Carbon;
+use Carbon\CarbonInterface;
+use Illuminate\Support\Facades\Http;
+use Tests\TestCase;
+
+class SincronizacaoTest extends TestCase
+{
+    private string $pasta;
+
+    /** @var list<array{rota: string, desde: ?string}> */
+    private array $lidas = [];
+
+    protected function setUp(): void
+    {
+        parent::setUp();
+        $this->pasta = sys_get_temp_dir().DIRECTORY_SEPARATOR.'extrator-teste-'.uniqid();
+    }
+
+    // Um fake por teste: o Http::fake soma os stubs e o primeiro que casa responde.
+    private function horusAceita(): void
+    {
+        Http::fake(['*' => Http::response(['total' => 1, 'created' => 1, 'updated' => 0, 'unchanged' => 0, 'errors' => 0, 'results' => []])]);
+    }
+
+    private function fonte(): FonteErp
+    {
+        $teste = $this;
+
+        return new class($teste) implements FonteErp
+        {
+            public function __construct(private $teste) {}
+
+            public function ler(string $rota, ?CarbonInterface $desde): iterable
+            {
+                $this->teste->anotar($rota, $desde?->toIso8601String());
+
+                return [['codigo_externo' => 'X']];
+            }
+        };
+    }
+
+    public function anotar(string $rota, ?string $desde): void
+    {
+        $this->lidas[] = ['rota' => $rota, 'desde' => $desde];
+    }
+
+    private function sincronizador(): Sincronizador
+    {
+        return new Sincronizador(
+            $this->fonte(),
+            new ClienteHorus('https://horus.teste/api/integracao/v1', 't', 10, [1], fn () => null),
+            new Estado($this->pasta),
+            ['pedidos' => ['lote' => 100, 'incremental' => true], 'lojas' => ['lote' => 500, 'incremental' => false]],
+        );
+    }
+
+    public function test_incremental_usa_a_marca_do_inicio_da_execucao_anterior(): void
+    {
+        $this->horusAceita();
+        Carbon::setTestNow('2026-11-25 10:00:00');
+        $this->sincronizador()->sincronizar('pedidos');
+        Carbon::setTestNow('2026-11-25 10:15:00');
+        $this->sincronizador()->sincronizar('pedidos');
+        // Carga completa ignora a marca; rota não incremental nunca usa.
+        $this->sincronizador()->sincronizar('pedidos', completa: true);
+        $this->sincronizador()->sincronizar('lojas');
+
+        $this->assertSame([null, Carbon::parse('2026-11-25 10:00:00')->toIso8601String(), null, null], array_column($this->lidas, 'desde'));
+        $this->assertTrue((new Estado($this->pasta))->marca('pedidos')->equalTo(Carbon::parse('2026-11-25 10:15:00')));
+    }
+
+    public function test_simulacao_nao_avanca_a_marca_e_falha_tambem_nao(): void
+    {
+        Http::fake(['*' => Http::sequence()
+            ->push(['total' => 1, 'created' => 1, 'results' => []])
+            ->push(['title' => 'Não autorizado'], 401)]);
+        $this->sincronizador()->sincronizar('pedidos', simular: true);
+        $this->assertNull((new Estado($this->pasta))->marca('pedidos'));
+
+        try {
+            $this->sincronizador()->sincronizar('pedidos');
+        } catch (ErroHorus) {
+        }
+        $this->assertNull((new Estado($this->pasta))->marca('pedidos'));
+    }
+
+    public function test_recusados_vao_para_o_log_do_dia(): void
+    {
+        Carbon::setTestNow('2026-11-25 10:00:00');
+        Http::fake(['*' => Http::response(['total' => 1, 'created' => 0, 'errors' => 1, 'results' => [
+            ['item' => 1, 'codigo_externo' => 'X', 'result' => 'error', 'message' => 'Loja nova: latitude é obrigatório.'],
+        ]])]);
+
+        $this->sincronizador()->sincronizar('lojas');
+
+        $log = file_get_contents($this->pasta.DIRECTORY_SEPARATOR.'recusados-2026-11-25.jsonl');
+        $this->assertStringContainsString('"rota":"lojas"', $log);
+        $this->assertStringContainsString('latitude é obrigatório', $log);
+    }
+
+    public function test_todas_as_rotas_tem_consulta_e_so_passam_os_parametros_usados(): void
+    {
+        $fonte = WinthorFonte::daConfiguracao();
+        foreach (array_keys(config('extrator.rotas')) as $rota) {
+            $sql = $fonte->consulta($rota);
+            $this->assertStringNotContainsString('--', $sql, $rota);
+            $this->assertStringEndsNotWith(';', $sql, $rota);
+            foreach (array_keys($fonte->binds($sql, null)) as $nome) {
+                $this->assertMatchesRegularExpression('/:'.$nome.'\b/', $sql, $rota);
+            }
+        }
+        $this->assertSame(['regiao'], array_keys($fonte->binds($fonte->consulta('produtos'), null)));
+        $this->assertSame('1900-01-01 00:00:00', $fonte->binds($fonte->consulta('pedidos'), null)['desde']);
+    }
+
+    public function test_comando_roda_o_grupo_na_ordem_e_recusa_rota_desconhecida(): void
+    {
+        config(['extrator.horus.url' => 'https://horus.teste/api/integracao/v1', 'extrator.horus.token' => 't', 'extrator.estado' => $this->pasta]);
+        $this->app->instance(FonteErp::class, $this->fonte());
+        $this->horusAceita();
+
+        $this->artisan('horus:sincronizar', ['--grupo' => 'pedidos'])->assertSuccessful();
+        $this->assertSame(['pedidos', 'entregas'], array_column($this->lidas, 'rota'));
+
+        $this->artisan('horus:sincronizar', ['rotas' => ['nada']])->assertExitCode(2);
+    }
+
+    public function test_sem_token_configurado_nao_roda(): void
+    {
+        config(['extrator.horus.url' => '', 'extrator.horus.token' => null]);
+        $this->artisan('horus:sincronizar')->expectsOutputToContain('Configure HORUS_URL e HORUS_TOKEN')->assertFailed();
+    }
+}

@@ -1,0 +1,126 @@
+<?php
+
+namespace App\Horus;
+
+use Illuminate\Http\Client\ConnectionException;
+use Illuminate\Http\Client\Response;
+use Illuminate\Support\Facades\Http;
+use Illuminate\Support\Str;
+
+/**
+ * Cliente da API de integração do Horus (docs/119 §2-§3): PUT em lotes, `Idempotency-Key` por
+ * lote, nova tentativa em 429 (Retry-After) e 5xx/timeout (espera crescente, mesma chave), parada
+ * em 401/403/422 (não adianta repetir). O resultado item a item volta somado.
+ */
+class ClienteHorus
+{
+    /** @var callable(int): void */
+    private $dormir;
+
+    public function __construct(
+        private readonly string $url,
+        private readonly string $token,
+        private readonly int $timeout = 120,
+        private readonly array $esperas = [5, 30, 120],
+        ?callable $dormir = null,
+    ) {
+        $this->dormir = $dormir ?? fn (int $segundos) => sleep($segundos);
+    }
+
+    public static function daConfiguracao(): self
+    {
+        $url = (string) config('extrator.horus.url');
+        $token = (string) config('extrator.horus.token');
+        if ($url === '' || $token === '') {
+            throw new ErroHorus('Configure HORUS_URL e HORUS_TOKEN no .env do extrator.');
+        }
+
+        return new self($url, $token, (int) config('extrator.horus.timeout'), (array) config('extrator.horus.esperas'));
+    }
+
+    /**
+     * Manda todos os itens da rota em lotes de `$tamanhoLote`.
+     *
+     * @param  iterable<array<string, mixed>>  $itens
+     */
+    public function enviar(string $rota, iterable $itens, int $tamanhoLote, bool $simular = false, ?string $prefixoChave = null): ResultadoEnvio
+    {
+        $resultado = new ResultadoEnvio($rota);
+        $prefixo = $prefixoChave ?? $rota.'-'.now()->format('YmdHis').'-'.Str::lower(Str::random(6));
+        $lote = [];
+        $numero = 0;
+
+        foreach ($itens as $item) {
+            $lote[] = $item;
+            if (count($lote) >= $tamanhoLote) {
+                $resultado->somar($this->enviarLote($rota, $lote, $simular, $prefixo.'-'.(++$numero)), $lote);
+                $lote = [];
+            }
+        }
+        if ($lote) {
+            $resultado->somar($this->enviarLote($rota, $lote, $simular, $prefixo.'-'.(++$numero)), $lote);
+        }
+
+        return $resultado;
+    }
+
+    /** @return array<string, mixed> resposta da API */
+    private function enviarLote(string $rota, array $lote, bool $simular, string $chave): array
+    {
+        $caminho = '/'.ltrim($rota, '/').($simular ? '?dry_run=1' : '');
+
+        return $this->comRetentativa(fn () => Http::withToken($this->token)
+            ->acceptJson()
+            ->timeout($this->timeout)
+            ->withHeaders(['Idempotency-Key' => $chave])
+            ->put($this->url.$caminho, ['items' => array_values($lote)]));
+    }
+
+    /** @return array<string, mixed> */
+    private function comRetentativa(callable $chamada): array
+    {
+        $tentativa = 0;
+        while (true) {
+            try {
+                $resposta = $chamada();
+            } catch (ConnectionException $e) {
+                $this->esperarOuDesistir($tentativa++, null, 'Sem conexão com o Horus: '.$e->getMessage());
+
+                continue;
+            }
+
+            if ($resposta->successful()) {
+                return (array) $resposta->json();
+            }
+            if ($resposta->status() === 429) {
+                $this->esperarOuDesistir($tentativa++, max(1, (int) $resposta->header('Retry-After')), 'Limite de requisições do Horus (429).');
+
+                continue;
+            }
+            if ($resposta->serverError()) {
+                $this->esperarOuDesistir($tentativa++, null, "Horus respondeu {$resposta->status()}.");
+
+                continue;
+            }
+
+            throw new ErroHorus($this->detalhe($resposta), $resposta->status());
+        }
+    }
+
+    private function esperarOuDesistir(int $tentativa, ?int $segundos, string $motivo): void
+    {
+        if ($tentativa >= count($this->esperas)) {
+            throw new ErroHorus($motivo.' Desisti depois de '.($tentativa + 1).' tentativas.');
+        }
+        ($this->dormir)($segundos ?? (int) $this->esperas[$tentativa]);
+    }
+
+    /** "problem details" da API (docs/119 §2): title + detail + o primeiro erro de campo. */
+    private function detalhe(Response $resposta): string
+    {
+        $corpo = (array) $resposta->json();
+        $erros = collect($corpo['errors'] ?? [])->flatten()->first();
+
+        return trim(sprintf('Horus %d: %s %s %s', $resposta->status(), $corpo['title'] ?? '', $corpo['detail'] ?? ($corpo['message'] ?? ''), $erros ?? ''));
+    }
+}
