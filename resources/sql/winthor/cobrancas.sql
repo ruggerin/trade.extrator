@@ -6,7 +6,12 @@
 SELECT C.CODCOB            AS CODIGO_EXTERNO,
        C.COBRANCA          AS DESCRICAO,
        C.VLMINPEDIDO       AS VALOR_MINIMO,
+       C.PRAZOMAXIMOVENDA  AS PRAZO_MAXIMO_DIAS,
+       -- Dinheiro/cartão à vista não consome limite; boleto e cheque sim.
+       CASE WHEN C.CODCOB IN ('D', 'DH', 'CART', 'BNF') THEN 'N' ELSE 'S' END AS EXIGE_CREDITO,
+       CASE WHEN C.CODCOB = 'BNF' THEN 'S' ELSE 'N' END AS BONIFICACAO,
        (SELECT LISTAGG(CP.CODPLPAG, '|') WITHIN GROUP (ORDER BY CP.CODPLPAG)
           FROM PCCOBPLPAG CP WHERE CP.CODCOB = C.CODCOB) AS PLANOS,
-       CASE WHEN NVL(C.ATIVO, 'S') = 'N' THEN 'N' ELSE 'S' END AS ATIVO
+       -- PCCOB não tem ATIVO: a cobrança que não vai para a força de vendas fica inativa no Horus.
+       CASE WHEN NVL(C.ENVIACOBRANCAFV, 'S') = 'N' THEN 'N' ELSE 'S' END AS ATIVO
   FROM PCCOB C

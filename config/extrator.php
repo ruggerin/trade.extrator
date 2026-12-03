@@ -14,14 +14,53 @@ return [
         'esperas' => [5, 30, 120],
     ],
 
+    // O que o extrator faz para esta empresa (docs/125):
+    // - `forca_de_vendas`: cadastros, comercial, pedidos e o envio do pedido do app ao ERP;
+    // - `trade`: só pedidos e entregas das lojas que já estão no Horus (faturamento da loja para o
+    //   relatório Esforço × Retorno). O Horus não recebe clientes, produtos nem preços do ERP.
+    'perfil' => env('EXTRATOR_PERFIL', 'forca_de_vendas'),
+
     'erp' => [
         // Conexão do config/database.php com o Oracle do Winthor.
         'conexao' => env('ERP_CONEXAO', 'winthor'),
         // Pasta das consultas (uma por rota). Quem implanta ajusta aqui, sem mexer no código.
         'sql' => env('ERP_SQL', resource_path('sql/winthor')),
-        // Filial do estoque e região da tabela de preço (Winthor), passadas às consultas.
+        // Filial e região padrão (Winthor), para consultas que filtrarem por `:filial`/`:regiao`
+        // (a de produtos usa a região no `preco_tabela` de reserva).
         'filial' => env('ERP_FILIAL', '1'),
         'regiao' => env('ERP_REGIAO', '1'),
+    ],
+
+    /*
+     * Levantamento da estrutura (`horus:estrutura`, docs/124 no repositório do Horus): tabelas do
+     * Winthor a estudar, por assunto. Nomes do conhecimento do Winthor e do banco do MaxPedido;
+     * as que não existirem na base do cliente aparecem como "não encontradas" no relatório.
+     */
+    'estudo' => [
+        'esquema' => env('ERP_ESQUEMA'),
+        'blocos' => [
+            'Carteira e vendedores' => ['PCUSUARI', 'PCSUPERV', 'PCUSURCLI'],
+            'Rota de visita' => ['PCROTACLI', 'PCPRACA', 'PCROTAEXP'],
+            'Cadastro do cliente' => ['PCCLIENT', 'PCCONTATO', 'PCREDECLIENTE', 'PCATIVI', 'PCCIDADE', 'PCPLPAGCLI'],
+            'Contas a receber e crédito' => ['PCPREST', 'PCCOB'],
+            'Metas' => ['PCMETA'],
+            'Histórico de pedidos' => ['PCPEDC', 'PCPEDI', 'PCNFSAID'],
+            'Comercial (já integrado, para conferir)' => ['PCFILIAL', 'PCREGIAO', 'PCPLPAG', 'PCTABPR', 'PCPRODUT', 'PCEMBALAGEM', 'PCEST'],
+        ],
+        // Trechos procurados no nome das tabelas, para achar o que não sabemos o nome exato.
+        'procurar' => ['ROTA', 'META', 'VISITA', 'CONTATO'],
+    ],
+
+    /*
+     * Pedido de venda do Horus para a fila do Winthor (horus:enviar-pedidos, docs/124 §2.9 no
+     * repositório do Horus). Desligado: só liga com usuário Oracle com INSERT na PCPEDCFV/PCPEDIFV,
+     * depois de homologar. `conexao` permite um usuário de escrita separado do de leitura.
+     */
+    'pedidos_venda' => [
+        'gravar' => (bool) env('ERP_GRAVAR_PEDIDOS', false),
+        'conexao' => env('ERP_CONEXAO_PEDIDOS', env('ERP_CONEXAO', 'winthor')),
+        // Pedidos importados há até N dias têm a posição (PCPEDC.POSICAO) conferida.
+        'acompanhar_dias' => (int) env('ERP_PEDIDOS_ACOMPANHAR_DIAS', 30),
     ],
 
     // Onde ficam a marca da última extração de cada rota e o log de itens recusados.
@@ -30,30 +69,56 @@ return [
     /*
      * Rotas, na ordem de uma carga (uma aponta para a outra pelo código). `lote` = itens por
      * chamada (limite da API). `incremental` = a consulta aceita a marca da última extração
-     * (`:desde`); sem isso, vai tudo a cada execução.
+     * (`:desde`). Sem isso, a consulta lê tudo e `chave` (campos que identificam o item) liga a
+     * comparação com a última execução: só vai o que é novo ou mudou. `sumido_inativa` = o item
+     * que estava lá da última vez e não veio agora vai como inativo (só rotas com `ativo` no Horus).
+     * Ver App\Sincronizacao\Sincronizador.
      */
     'rotas' => [
-        'planos-pagamento' => ['lote' => 500, 'incremental' => false],
-        'cobrancas' => ['lote' => 500, 'incremental' => false],
-        'departamentos' => ['lote' => 500, 'incremental' => false],
-        'secoes' => ['lote' => 500, 'incremental' => false],
-        'marcas' => ['lote' => 500, 'incremental' => false],
-        'supervisores' => ['lote' => 5000, 'incremental' => false],
-        'vendedores' => ['lote' => 5000, 'incremental' => false],
+        // Filial, região e tipo de venda antes: plano, cobrança, loja e preço apontam para eles.
+        'filiais' => ['lote' => 500, 'incremental' => false, 'chave' => ['codigo_externo'], 'sumido_inativa' => true],
+        'regioes' => ['lote' => 500, 'incremental' => false, 'chave' => ['codigo_externo'], 'sumido_inativa' => true],
+        'tipos-venda' => ['lote' => 500, 'incremental' => false, 'chave' => ['codigo_externo'], 'sumido_inativa' => true],
+        'planos-pagamento' => ['lote' => 500, 'incremental' => false, 'chave' => ['codigo_externo'], 'sumido_inativa' => true],
+        'cobrancas' => ['lote' => 500, 'incremental' => false, 'chave' => ['codigo_externo'], 'sumido_inativa' => true],
+        'departamentos' => ['lote' => 500, 'incremental' => false, 'chave' => ['descricao'], 'sumido_inativa' => true],
+        'secoes' => ['lote' => 500, 'incremental' => false, 'chave' => ['departamento', 'descricao'], 'sumido_inativa' => true],
+        'marcas' => ['lote' => 500, 'incremental' => false, 'chave' => ['descricao'], 'sumido_inativa' => true],
+        'supervisores' => ['lote' => 5000, 'incremental' => false, 'chave' => ['codigo_externo'], 'sumido_inativa' => true],
+        'vendedores' => ['lote' => 5000, 'incremental' => false, 'chave' => ['codigo_externo'], 'sumido_inativa' => true],
         // A loja leva a carteira (vendedores) e o plano/cobrança padrão.
-        'lojas' => ['lote' => 500, 'incremental' => false],
-        'creditos' => ['lote' => 500, 'incremental' => false],
-        'produtos' => ['lote' => 500, 'incremental' => false],
-        'embalagens' => ['lote' => 500, 'incremental' => false],
-        'estoques' => ['lote' => 500, 'incremental' => false],
-        'pedidos' => ['lote' => 100, 'incremental' => true],
-        'entregas' => ['lote' => 500, 'incremental' => true],
+        'lojas' => ['lote' => 500, 'incremental' => false, 'chave' => ['codigo_externo'], 'sumido_inativa' => true],
+        'creditos' => ['lote' => 500, 'incremental' => false, 'chave' => ['codigo_externo_loja']],
+        // Rota de visita do RCA (PCROTACLI), depois de vendedores e lojas. Par apagado no Winthor
+        // vai como inativo e sai da agenda.
+        'rotas' => ['lote' => 5000, 'incremental' => false, 'chave' => ['codigo_externo_vendedor', 'codigo_externo_loja'], 'sumido_inativa' => true],
+        // Títulos: os abertos sempre e os pagos desde a última extração (some da lista do vendedor).
+        'titulos' => ['lote' => 5000, 'incremental' => true],
+        'produtos' => ['lote' => 500, 'incremental' => false, 'chave' => ['codigo_externo'], 'sumido_inativa' => true],
+        'embalagens' => ['lote' => 500, 'incremental' => false, 'chave' => ['codigo_externo_produto', 'codigo_barras'], 'sumido_inativa' => true],
+        // Preço só o que mudou (PCTABPR.DTULTALTPVENDA); domingo vai tudo.
+        'precos' => ['lote' => 5000, 'incremental' => true],
+        'produtos-filiais' => ['lote' => 5000, 'incremental' => false, 'chave' => ['codigo_externo_produto', 'filial']],
+        // Metas do RCA (PCMETA), mês atual e anterior, depois de vendedores, departamentos, seções e
+        // produtos. Sem `sumido_inativa`: na virada do mês o mais antigo sai da consulta e inativar
+        // apagaria o histórico.
+        'metas' => ['lote' => 5000, 'incremental' => false, 'chave' => ['codigo_externo_vendedor', 'periodo', 'tipo', 'departamento', 'secao', 'codigo_externo_produto']],
+        // `so_lojas_do_horus`: empresa de trade (docs/125), que não recebe os clientes do ERP; manda só
+        // o pedido e a entrega das lojas que já estão no Horus.
+        'pedidos' => ['lote' => 100, 'incremental' => true, 'so_lojas_do_horus' => (bool) env('ERP_SO_LOJAS_DO_HORUS', env('EXTRATOR_PERFIL') === 'trade')],
+        'entregas' => ['lote' => 500, 'incremental' => true, 'so_lojas_do_horus' => (bool) env('ERP_SO_LOJAS_DO_HORUS', env('EXTRATOR_PERFIL') === 'trade')],
+        // Carteira loja × RCA para a empresa de trade (docs/129 F1): sem mexer no cadastro da loja,
+        // só das lojas do Horus. Lê uma linha por loja (com a lista de RCAs) e manda um par por RCA,
+        // nunca partindo a loja entre dois lotes: a API substitui a carteira de cada loja do lote.
+        'carteira' => ['lote' => 5000, 'incremental' => false, 'chave' => ['codigo_externo_loja'], 'pares_vendedor_loja' => true, 'so_lojas_do_horus' => (bool) env('ERP_SO_LOJAS_DO_HORUS', env('EXTRATOR_PERFIL') === 'trade')],
     ],
 
     // Grupos para o agendamento (routes/console.php).
     'grupos' => [
-        'cadastros' => ['planos-pagamento', 'cobrancas', 'departamentos', 'secoes', 'marcas', 'supervisores', 'vendedores', 'lojas', 'produtos', 'embalagens'],
-        'comercial' => ['estoques', 'creditos'],
+        'cadastros' => ['filiais', 'regioes', 'tipos-venda', 'planos-pagamento', 'cobrancas', 'departamentos', 'secoes', 'marcas', 'supervisores', 'vendedores', 'lojas', 'rotas', 'produtos', 'embalagens', 'metas'],
+        'comercial' => ['precos', 'produtos-filiais', 'creditos', 'titulos'],
         'pedidos' => ['pedidos', 'entregas'],
+        // Empresa de trade (docs/129 F1): a equipe comercial e a carteira, sem o cadastro da loja.
+        'equipe' => ['supervisores', 'vendedores', 'carteira'],
     ],
 ];

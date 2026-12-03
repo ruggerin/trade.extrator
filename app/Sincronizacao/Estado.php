@@ -8,7 +8,8 @@ use Carbon\CarbonInterface;
 /**
  * O que o extrator lembra entre uma execução e outra, em arquivos JSON na pasta de estado
  * (`EXTRATOR_ESTADO`): a marca da última extração bem-sucedida de cada rota (docs/119 §4 — só
- * avança depois que a API respondeu) e o log dos itens recusados, para quem corrige no ERP.
+ * avança depois que a API respondeu), o retrato das rotas comparadas (o que foi mandado da última
+ * vez) e o log dos itens recusados, para quem corrige no ERP.
  */
 class Estado
 {
@@ -31,6 +32,23 @@ class Estado
         $marcas = $this->ler('marcas.json');
         $marcas[$rota] = $quando->toIso8601String();
         $this->gravar('marcas.json', $marcas);
+    }
+
+    /**
+     * Retrato da última leitura bem-sucedida de uma rota (App\Sincronizacao\Comparacao): chave do
+     * item => assinatura.
+     *
+     * @return array<string, string>
+     */
+    public function retrato(string $rota): array
+    {
+        return $this->ler('retrato-'.$rota.'.json');
+    }
+
+    /** @param  array<string, string>  $retrato */
+    public function gravarRetrato(string $rota, array $retrato): void
+    {
+        $this->gravar('retrato-'.$rota.'.json', $retrato);
     }
 
     /** @param  list<array{codigo: ?string, mensagem: string, item: array<string, mixed>}>  $recusados */

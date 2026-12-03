@@ -8,7 +8,7 @@ use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Str;
 
 /**
- * Cliente da API de integração do Horus (docs/119 §2-§3): PUT em lotes, `Idempotency-Key` por
+ * Cliente da API de integração do Horus (docs/119 §2-§3): leitura paginada e PUT em lotes, `Idempotency-Key` por
  * lote, nova tentativa em 429 (Retry-After) e 5xx/timeout (espera crescente, mesma chave), parada
  * em 401/403/422 (não adianta repetir). O resultado item a item volta somado.
  */
@@ -62,6 +62,27 @@ class ClienteHorus
         }
 
         return $resultado;
+    }
+
+    /**
+     * Lê uma listagem da API (GET com `next_cursor`), página a página.
+     *
+     * @param  array<string, scalar>  $filtros
+     * @return \Generator<int, array<string, mixed>>
+     */
+    public function ler(string $rota, array $filtros = [], int $porPagina = 100): \Generator
+    {
+        $cursor = null;
+        do {
+            $consulta = $filtros + ['limit' => $porPagina] + ($cursor ? ['cursor' => $cursor] : []);
+            $pagina = $this->comRetentativa(fn () => Http::withToken($this->token)
+                ->acceptJson()
+                ->timeout($this->timeout)
+                ->get($this->url.'/'.ltrim($rota, '/'), $consulta));
+
+            yield from $pagina['data'] ?? [];
+            $cursor = $pagina['next_cursor'] ?? null;
+        } while ($cursor);
     }
 
     /** @return array<string, mixed> resposta da API */

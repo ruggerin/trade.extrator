@@ -11,8 +11,9 @@ use Carbon\Carbon;
  * campo ausente, então vazio e ausente dão no mesmo).
  *
  * Convenções das consultas:
- * - `VENDEDOR_1`, `VENDEDOR_2`... viram a lista `vendedores` da loja;
- * - `PLANOS` da cobrança vem separado por "|" (ex.: LISTAGG) e vira lista;
+ * - `VENDEDOR_1`, `VENDEDOR_2`... viram a lista `vendedores` da loja (rotas `lojas` e `carteira`);
+ * - `PLANOS` da cobrança, `FILIAIS` do plano e `PLANOS_PERMITIDOS` da loja vêm separados por "|"
+ *   (ex.: LISTAGG) e viram lista — vazio = lista vazia, que a API entende como "qualquer";
  * - em `pedidos`, uma linha por item: colunas `ITEM_*` são do item, as outras do cabeçalho, e as
  *   linhas do mesmo pedido vêm juntas (ORDER BY o número do pedido).
  */
@@ -20,20 +21,32 @@ final class Mapeador
 {
     private const DECIMAIS = [
         'latitude', 'longitude', 'peso_kg', 'preco_tabela', 'desconto_maximo_pct', 'multiplo_venda',
-        'valor_minimo', 'fator', 'disponivel', 'limite_credito', 'credito_disponivel', 'titulos_vencidos_valor',
+        'valor_minimo', 'fator', 'estoque_disponivel', 'limite_credito', 'credito_disponivel', 'titulos_vencidos_valor',
+        'preco_1', 'preco_2', 'preco_3', 'preco_4', 'preco_5', 'preco_6', 'preco_7', 'preco_minimo', 'valor',
         'valor_total', 'valor_lucro_total', 'quantidade', 'preco_unitario', 'subtotal', 'custo_unitario', 'valor_lucro',
+        'valor_previsto', 'quantidade_prevista',
     ];
 
-    private const INTEIROS = ['numero_checkouts', 'prazo_medio_dias'];
+    private const INTEIROS = ['numero_checkouts', 'prazo_medio_dias', 'prazo_maximo_dias', 'coluna_preco', 'titulos_vencidos_qtd',
+        'positivacao_prevista', 'mix_previsto', 'pedidos_previstos'];
 
-    private const BOOLEANOS = ['ativo', 'aceita_fracao', 'padrao'];
+    private const BOOLEANOS = [
+        'ativo', 'aceita_fracao', 'padrao', 'exige_credito', 'bonificacao', 'bloqueado', 'venda_bloqueada',
+        'aceita_venda_sem_estoque', 'exige_autorizacao',
+    ];
 
-    private const DATAS = ['data_pedido', 'data_previsao_entrega', 'faturado_em'];
+    private const DATAS = ['data_pedido', 'data_previsao_entrega', 'faturado_em', 'emissao', 'vencimento', 'pago_em', 'proxima_visita',
+        'cliente_desde', 'ultima_compra_em'];
 
-    private const DATAS_HORA = ['data_entrega', 'atualizado_em'];
+    private const DATAS_HORA = ['data_entrega', 'atualizado_em', 'bloqueado_em'];
 
     /** Textos que o ERP grava com zeros/brancos mas são códigos: nunca viram número. */
-    private const CODIGOS = ['codigo_externo', 'codigo_barras', 'codigo_externo_produto', 'codigo_externo_loja', 'codigo_supervisor', 'numero_pedido', 'numero_nf', 'cep', 'cnpj'];
+    private const CODIGOS = ['codigo_externo', 'codigo_barras', 'codigo_externo_produto', 'codigo_externo_loja', 'codigo_externo_vendedor', 'codigo_supervisor', 'numero_pedido', 'numero_nf', 'cep', 'cnpj',
+        'filial', 'regiao', 'plano_pagamento', 'cobranca', 'documento', 'parcela',
+    ];
+
+    /** Colunas que vêm separadas por "|" (LISTAGG) e viram lista, por rota. */
+    private const LISTAS = ['cobrancas' => ['planos'], 'planos-pagamento' => ['filiais'], 'lojas' => ['planos_permitidos'], 'rotas' => ['dias']];
 
     /** @param  array<string, mixed>|object  $linha */
     public static function item(string $rota, array|object $linha): array
@@ -50,16 +63,24 @@ final class Mapeador
 
                 continue;
             }
+            // Coluna de lista presente e vazia = lista vazia (a amarração saiu do ERP), não ausente.
+            if (in_array($campo, self::LISTAS[$rota] ?? [], true)) {
+                $item[$campo] = array_values(array_filter(array_map('trim', explode('|', (string) $valor)), fn ($p) => $p !== ''));
+
+                continue;
+            }
             $convertido = self::converter($campo, $valor);
             if ($convertido !== null) {
                 $item[$campo] = $convertido;
             }
         }
-        if ($rota === 'lojas' && $vendedores) {
+        if (in_array($rota, ['lojas', 'carteira', 'conferencia-lojas'], true) && $vendedores) {
             $item['vendedores'] = array_values(array_unique($vendedores));
         }
-        if ($rota === 'cobrancas' && array_key_exists('planos', $item)) {
-            $item['planos'] = array_values(array_filter(array_map('trim', explode('|', (string) $item['planos'])), fn ($p) => $p !== ''));
+        // Título aberto vai com pago_em vazio: se ele foi pago e o pagamento estornado no ERP, o
+        // Horus reabre (campo ausente não mexeria).
+        if ($rota === 'titulos' && ! isset($item['pago_em']) && array_key_exists('pago_em', array_change_key_case((array) $linha))) {
+            $item['pago_em'] = '';
         }
 
         return $item;

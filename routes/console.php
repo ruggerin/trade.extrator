@@ -8,12 +8,24 @@ use Illuminate\Support\Facades\Schedule;
  * Windows). `withoutOverlapping`: uma execução longa não encavala com a próxima.
  */
 
-// Cadastros: de madrugada, só o que mudou; domingo, carga completa.
-Schedule::command('horus:sincronizar --grupo=cadastros')->dailyAt('02:00')->withoutOverlapping(180);
-Schedule::command('horus:sincronizar --grupo=cadastros --completa')->weeklyOn(0, '03:00')->withoutOverlapping(360);
-
-// Estoque e crédito do cliente: o vendedor vê no pedido.
-Schedule::command('horus:sincronizar --grupo=comercial')->everyThirtyMinutes()->withoutOverlapping(60);
-
-// Pedidos faturados e entregas: histórico da loja e "pedido a caminho".
+// Pedidos faturados, devoluções e entregas: histórico da loja, "pedido a caminho" e faturamento.
 Schedule::command('horus:sincronizar --grupo=pedidos')->everyFifteenMinutes()->withoutOverlapping(60);
+
+// Empresa de trade (EXTRATOR_PERFIL=trade, docs/125 e docs/129): os pedidos acima e a equipe
+// comercial com a carteira loja × RCA (a carteira do gestor depende dela), só das lojas do Horus.
+if (config('extrator.perfil') === 'trade') {
+    Schedule::command('horus:sincronizar --grupo=equipe')->dailyAt('02:00')->withoutOverlapping(60);
+    Schedule::command('horus:sincronizar --grupo=equipe --completa')->weeklyOn(0, '03:00')->withoutOverlapping(120);
+}
+
+if (config('extrator.perfil') !== 'trade') {
+    // Cadastros: de madrugada, só o que mudou; domingo, carga completa.
+    Schedule::command('horus:sincronizar --grupo=cadastros')->dailyAt('02:00')->withoutOverlapping(180);
+    Schedule::command('horus:sincronizar --grupo=cadastros --completa')->weeklyOn(0, '03:00')->withoutOverlapping(360);
+
+    // Estoque e crédito do cliente: o vendedor vê no pedido.
+    Schedule::command('horus:sincronizar --grupo=comercial')->everyThirtyMinutes()->withoutOverlapping(60);
+
+    // Pedido de venda do Horus para o Winthor e a situação de volta. Sem ERP_GRAVAR_PEDIDOS, não faz nada.
+    Schedule::command('horus:enviar-pedidos')->everyFiveMinutes()->withoutOverlapping(30);
+}

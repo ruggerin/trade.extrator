@@ -8,12 +8,36 @@ use App\Horus\ResultadoEnvio;
 use InvalidArgumentException;
 
 /**
- * Uma rota por vez: lê do ERP o que mudou desde a última marca, manda para o Horus em lotes e só
- * então avança a marca (docs/119 §4). A marca nova é o INÍCIO da leitura — o que mudar no ERP
- * durante o envio entra na próxima execução. Simulação (`dry_run`) não avança a marca.
+ * Uma rota por vez, em um de dois modos (config `extrator.rotas`):
+ *
+ * - Incremental (`incremental`): lê do ERP o que mudou desde a última marca, manda para o Horus em
+ *   lotes e só então avança a marca (docs/119 §4). A marca nova é o INÍCIO da leitura — o que mudar
+ *   no ERP durante o envio entra na próxima execução.
+ * - Comparada (`chave`): lê tudo, mas só manda o que é novo ou mudou desde a última execução
+ *   (App\Sincronizacao\Comparacao). Com `sumido_inativa`, o que estava lá da última vez e não veio
+ *   agora vai como `ativo` = false: apagado no ERP, ou saiu do filtro da consulta.
+ *
+ * Trava do sumiço: se sumir mais de SUMIDOS_MAX_PCT do retrato (e mais de SUMIDOS_MIN itens), nada
+ * é inativado — consulta quebrada ou base errada não pode derrubar o cadastro inteiro. O resto da
+ * rota vai normalmente; `--inativar-sumidos` confirma um sumiço grande de verdade.
+ *
+ * `so_lojas_do_horus` (empresa de trade, docs/125): o ERP tem milhares de clientes e o Horus só as
+ * lojas atendidas; o item de loja que não está no Horus fica de fora (contado, não recusado). A
+ * lista de lojas vem de `GET /lojas` uma vez por execução. Vale também nas rotas comparadas (a
+ * carteira, docs/129): a loja de fora nem entra no retrato, e vai como nova quando chegar ao Horus.
+ *
+ * `completa` ignora a marca e o retrato (manda tudo, e o Horus devolve `unchanged` para o que não
+ * mudou). Simulação (`dry_run`) não avança a marca nem grava o retrato.
  */
 class Sincronizador
 {
+    public const SUMIDOS_MAX_PCT = 20;
+
+    public const SUMIDOS_MIN = 10;
+
+    /** @var array<string, true>|null códigos das lojas do Horus, lidos uma vez por execução */
+    private ?array $lojasDoHorus = null;
+
     public function __construct(
         private readonly FonteErp $fonte,
         private readonly ClienteHorus $horus,
@@ -27,13 +51,24 @@ class Sincronizador
         return array_keys($this->rotas);
     }
 
-    public function sincronizar(string $rota, bool $completa = false, bool $simular = false): ResultadoEnvio
+    public function sincronizar(string $rota, bool $completa = false, bool $simular = false, bool $inativarSumidos = false): ResultadoEnvio
     {
         $config = $this->rotas[$rota] ?? throw new InvalidArgumentException("Rota desconhecida: {$rota}.");
         $inicio = now();
-        $desde = ! $completa && ($config['incremental'] ?? false) ? $this->estado->marca($rota) : null;
+        $lote = (int) $config['lote'];
 
-        $resultado = $this->horus->enviar($rota, $this->fonte->ler($rota, $desde), (int) $config['lote'], $simular);
+        if (! isset($config['chave']) || ($config['incremental'] ?? false)) {
+            $desde = ! $completa && ($config['incremental'] ?? false) ? $this->estado->marca($rota) : null;
+            $foraDoHorus = 0;
+            $itens = $this->fonte->ler($rota, $desde);
+            if ($config['so_lojas_do_horus'] ?? false) {
+                $itens = $this->soLojasDoHorus($itens, $foraDoHorus);
+            }
+            $resultado = $this->horus->enviar($rota, $itens, $lote, $simular);
+            $resultado->foraDoHorus = $foraDoHorus;
+        } else {
+            $resultado = $this->comparada($rota, $config, $lote, $completa, $simular, $inativarSumidos);
+        }
 
         if (! $simular) {
             $this->estado->registrarRecusados($rota, $resultado->recusados, $inicio);
@@ -41,5 +76,100 @@ class Sincronizador
         }
 
         return $resultado;
+    }
+
+    private function comparada(string $rota, array $config, int $lote, bool $completa, bool $simular, bool $inativarSumidos): ResultadoEnvio
+    {
+        $comparacao = new Comparacao((array) $config['chave'], $this->estado->retrato($rota));
+        $foraDoHorus = 0;
+        $itens = $this->fonte->ler($rota, null);
+        if ($config['so_lojas_do_horus'] ?? false) {
+            $itens = $this->soLojasDoHorus($itens, $foraDoHorus);
+        }
+        $mudaram = $comparacao->filtrar($itens, $completa);
+        $resultado = ($config['pares_vendedor_loja'] ?? false)
+            ? $this->enviarParesPorLoja($rota, $mudaram, $lote, $simular)
+            : $this->horus->enviar($rota, $mudaram, $lote, $simular);
+        $resultado->foraDoHorus = $foraDoHorus;
+        $resultado->iguais = $comparacao->semMudanca($completa);
+        $recusados = array_column($resultado->recusados, 'item');
+
+        $sumidos = ($config['sumido_inativa'] ?? false) ? $comparacao->sumidos() : [];
+        $inativou = false;
+        if ($sumidos && ! $inativarSumidos && $this->sumicoGrande(count($sumidos), $comparacao->totalRetrato())) {
+            $resultado->sumidosRetidos = count($sumidos);
+        } elseif ($sumidos) {
+            $inativos = $this->horus->enviar($rota, array_map(fn ($c) => $comparacao->inativo($c), $sumidos), $lote, $simular);
+            $resultado->juntar($inativos);
+            $resultado->inativados = count($sumidos) - count($inativos->recusados);
+            $inativou = true;
+        }
+
+        if (! $simular) {
+            // Sem `sumido_inativa` o sumido só sai do retrato (se voltar, vai como novo).
+            $this->estado->gravarRetrato($rota, $comparacao->retratoNovo($recusados, $inativou || ! ($config['sumido_inativa'] ?? false)));
+        }
+
+        return $resultado;
+    }
+
+    /**
+     * Carteira (docs/129 F1): o ERP dá uma linha por loja com a lista (`vendedores`); a API quer um
+     * par loja × vendedor por item e SUBSTITUI a carteira de cada loja que vem no lote. Por isso o
+     * lote só fecha entre uma loja e outra: loja partida em dois lotes perderia no segundo o
+     * vendedor mandado no primeiro. Loja sem nenhum RCA no ERP não manda nada (a API não esvazia
+     * carteira; o vínculo antigo fica até a loja ganhar outro RCA).
+     *
+     * @param  iterable<array<string, mixed>>  $lojas
+     */
+    private function enviarParesPorLoja(string $rota, iterable $lojas, int $lote, bool $simular): ResultadoEnvio
+    {
+        $resultado = new ResultadoEnvio($rota);
+        $pares = [];
+        $despachar = function () use (&$pares, $rota, $simular, $resultado): void {
+            if ($pares) {
+                $resultado->juntar($this->horus->enviar($rota, $pares, count($pares), $simular));
+                $pares = [];
+            }
+        };
+        foreach ($lojas as $loja) {
+            foreach ((array) ($loja['vendedores'] ?? []) as $codigo) {
+                $pares[] = ['codigo_externo_loja' => $loja['codigo_externo_loja'], 'codigo_externo_vendedor' => $codigo];
+            }
+            if (count($pares) >= $lote) {
+                $despachar();
+            }
+        }
+        $despachar();
+
+        return $resultado;
+    }
+
+    /**
+     * @param  iterable<array<string, mixed>>  $itens
+     * @return \Generator<array<string, mixed>>
+     */
+    private function soLojasDoHorus(iterable $itens, int &$fora): \Generator
+    {
+        if ($this->lojasDoHorus === null) {
+            $this->lojasDoHorus = [];
+            foreach ($this->horus->ler('lojas', [], 500) as $loja) {
+                if (($loja['codigo_externo'] ?? null) !== null) {
+                    $this->lojasDoHorus[(string) $loja['codigo_externo']] = true;
+                }
+            }
+        }
+        foreach ($itens as $item) {
+            if (isset($this->lojasDoHorus[(string) ($item['codigo_externo_loja'] ?? '')])) {
+                yield $item;
+            } else {
+                $fora++;
+            }
+        }
+    }
+
+    private function sumicoGrande(int $sumidos, int $retrato): bool
+    {
+        return $sumidos > self::SUMIDOS_MIN && $sumidos * 100 > $retrato * self::SUMIDOS_MAX_PCT;
     }
 }

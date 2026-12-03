@@ -6,5 +6,10 @@ SELECT P.CODPLPAG          AS CODIGO_EXTERNO,
        P.DESCRICAO         AS DESCRICAO,
        P.VLMINPEDIDO       AS VALOR_MINIMO,
        P.NUMDIAS           AS PRAZO_MEDIO_DIAS,
+       P.NUMPR             AS COLUNA_PRECO,
+       CASE WHEN NVL(P.NUMDIAS, 0) = 0 THEN 'A_VISTA' ELSE 'A_PRAZO' END AS TIPO,
+       -- Filiais onde o plano vale, separadas por "|"; sem a amarração, apague (vale em todas).
+       (SELECT LISTAGG(PF.CODFILIAL, '|') WITHIN GROUP (ORDER BY PF.CODFILIAL)
+          FROM PCPLPAGFILIAL PF WHERE PF.CODPLPAG = P.CODPLPAG) AS FILIAIS,
        CASE WHEN NVL(P.STATUS, 'A') = 'I' THEN 'N' ELSE 'S' END AS ATIVO
   FROM PCPLPAG P

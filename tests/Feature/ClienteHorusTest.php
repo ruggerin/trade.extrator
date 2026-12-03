@@ -57,7 +57,7 @@ class ClienteHorusTest extends TestCase
                 ->push($this->resposta(1)),
         ]);
 
-        $r = $this->cliente()->enviar('estoques', [['codigo_externo_produto' => 'P1', 'disponivel' => 1]], 500, prefixoChave: 'e');
+        $r = $this->cliente()->enviar('produtos-filiais', [['codigo_externo_produto' => 'P1', 'estoque_disponivel' => 1]], 500, prefixoChave: 'e');
 
         $this->assertSame(1, $r->criados);
         $this->assertSame([7, 30], $this->esperas);
@@ -75,7 +75,7 @@ class ClienteHorusTest extends TestCase
         Http::fake(['*' => Http::response(['title' => 'Proibido', 'detail' => 'Falta o escopo estoque:escrever.'], 403)]);
 
         try {
-            $this->cliente()->enviar('estoques', [['codigo_externo_produto' => 'P1']], 500);
+            $this->cliente()->enviar('produtos-filiais', [['codigo_externo_produto' => 'P1']], 500);
             $this->fail('Deveria parar.');
         } catch (ErroHorus $e) {
             $this->assertSame(403, $e->status);

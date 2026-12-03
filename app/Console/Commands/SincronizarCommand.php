@@ -19,6 +19,7 @@ use Throwable;
  *   horus:sincronizar --grupo=comercial   um grupo do config (cadastros, comercial, pedidos)
  *   horus:sincronizar --completa          ignora a marca (carga inteira)
  *   horus:sincronizar --simular           dry_run: valida no Horus sem gravar nada
+ *   horus:sincronizar --inativar-sumidos  confirma um sumiço grande (ver Sincronizador)
  *
  * Uma rota que falha (ERP fora, 401/403, tentativas esgotadas) não impede as outras; o comando
  * termina com erro para o agendador/monitor avisar.
@@ -28,7 +29,8 @@ class SincronizarCommand extends Command
     protected $signature = 'horus:sincronizar {rotas?* : rotas na ordem desejada; vazio = todas}
         {--grupo= : cadastros, comercial ou pedidos}
         {--completa : manda tudo, ignorando a última extração}
-        {--simular : valida no Horus sem gravar}';
+        {--simular : valida no Horus sem gravar}
+        {--inativar-sumidos : inativa no Horus o que sumiu do ERP mesmo quando é muita coisa}';
 
     protected $description = 'Envia os dados do ERP para o Horus (API de integração)';
 
@@ -50,20 +52,43 @@ class SincronizarCommand extends Command
         $falhou = false;
         foreach ($rotas as $rota) {
             try {
-                $resultado = $sincronizador->sincronizar($rota, (bool) $this->option('completa'), (bool) $this->option('simular'));
-                $this->info($resultado->resumo());
-                Log::info('[extrator] '.$resultado->resumo());
+                $resultado = $sincronizador->sincronizar($rota, (bool) $this->option('completa'), (bool) $this->option('simular'), (bool) $this->option('inativar-sumidos'));
+                if ($resultado->sumidosRetidos) {
+                    // O resto da rota foi; o sumiço fica esperando alguém conferir.
+                    $falhou = true;
+                    $this->warn($resultado->resumo());
+                    Log::warning('[extrator] '.$resultado->resumo());
+                } else {
+                    $this->info($resultado->resumo());
+                    Log::info('[extrator] '.$resultado->resumo());
+                }
                 foreach (array_slice($resultado->recusados, 0, 5) as $r) {
                     $this->warn("  {$r['codigo']}: {$r['mensagem']}");
                 }
             } catch (Throwable $e) {
                 $falhou = true;
-                $this->error("{$rota}: {$e->getMessage()}");
-                Log::error("[extrator] {$rota} falhou", ['erro' => $e->getMessage()]);
+                $mensagem = self::semCredenciais($e->getMessage());
+                $this->error("{$rota}: {$mensagem}");
+                Log::error("[extrator] {$rota} falhou", ['erro' => $mensagem]);
             }
         }
 
         return $falhou ? self::FAILURE : self::SUCCESS;
+    }
+
+    /**
+     * Erro do driver Oracle (oci_connect) traz a string de conexão com usuário e senha: no console e
+     * no log vai só o código ORA-.
+     */
+    public static function semCredenciais(string $mensagem): string
+    {
+        if (preg_match('/oci_|ORA-\d+|DESCRIPTION\s*=/i', $mensagem)) {
+            preg_match('/ORA-\d+[^"(]*/', $mensagem, $ora);
+
+            return 'Falha no ERP: '.trim($ora[0] ?? 'erro de conexão com o Oracle').' (detalhes omitidos: podem conter a senha).';
+        }
+
+        return $mensagem;
     }
 
     /** @param  list<string>  $conhecidas  @return list<string>|null */

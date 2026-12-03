@@ -25,7 +25,23 @@ SELECT C.CODCLI       AS CODIGO_EXTERNO,
        C.CODUSUR2     AS VENDEDOR_2,
        C.CODPLPAG     AS PLANO_PAGAMENTO,
        C.CODCOB       AS COBRANCA,
+       C.CODFILIALNF  AS FILIAL,
+       PR.NUMREGIAO   AS REGIAO,
+       -- Planos que o cliente pode usar, separados por "|"; vazio = qualquer plano.
+       (SELECT LISTAGG(PC.CODPLPAG, '|') WITHIN GROUP (ORDER BY PC.CODPLPAG)
+          FROM PCPLPAGCLI PC WHERE PC.CODCLI = C.CODCLI) AS PLANOS_PERMITIDOS,
+       -- Cadastro para a ficha do vendedor (docs/123 §2 do Horus). A CONFERIR na base: nomes das
+       -- colunas nesta versão, e onde fica o comprador (PCCONTATO ou campos do cliente).
+       C.TIPOFJ         AS TIPO_PESSOA,
+       C.IEENT          AS INSCRICAO_ESTADUAL,
+       C.COMPLEMENTOENT AS COMPLEMENTO,
+       C.PONTOREFER     AS PONTO_REFERENCIA,
+       C.EMAILNFE       AS EMAIL_NFE,
+       C.DTCADASTRO     AS CLIENTE_DESDE,
+       C.DTULTCOMP      AS ULTIMA_COMPRA_EM,
+       TRIM(C.OBS || ' ' || C.OBS2 || ' ' || C.OBS3) AS OBSERVACAO_COMERCIAL,
        CASE WHEN C.DTEXCLUSAO IS NOT NULL THEN 'N' ELSE 'S' END AS ATIVO
   FROM PCCLIENT C
   LEFT JOIN PCREDECLIENTE R ON R.CODREDE = C.CODREDE
   LEFT JOIN PCATIVI A       ON A.CODATIV = C.CODATV1
+  LEFT JOIN PCPRACA PR      ON PR.CODPRACA = C.CODPRACA
