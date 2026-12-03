@@ -1,73 +1,220 @@
 # Extrator Horus
 
-Programa que roda no servidor do cliente, lê o ERP (Winthor, no primeiro cliente) e manda os dados para
-a **API de integração do Horus** (`/api/integracao/v1`). O contrato da API está no guia do extrator
-(`docs/119-GUIA-DO-EXTRATOR-ERP.md` no repositório do Horus) e, sempre atualizado, em
-`GET /docs/integracao` no servidor do Horus.
+Programa que roda no servidor do cliente, lê o ERP (Winthor) e manda os dados para a **API de
+integração do Horus** (`/api/integracao/v1`). Só linha de comando e agendamento: não tem tela nem
+banco próprio. O estado (até onde já mandou) e o log dos itens recusados ficam em arquivos JSON em
+`storage/app/extrator`.
 
-Só linha de comando e agendamento: não tem tela nem banco próprio. O estado (até onde já mandou) e o
-log dos itens recusados ficam em arquivos JSON em `storage/app/extrator`.
+O contrato da API está no guia do extrator (`docs/119-GUIA-DO-EXTRATOR-ERP.md` no repositório do
+Horus) e, sempre atualizado, em `GET /docs/integracao` no servidor do Horus.
 
-## O que manda
+## Qual perfil usar
 
-| Grupo | Rotas (nesta ordem) | Quando |
+O perfil vem do `.env` (`EXTRATOR_PERFIL`) e decide o que o extrator manda.
+
+| Perfil | Para quem | O que manda | O que **não** manda |
+|---|---|---|---|
+| `trade` | Empresa de trade marketing (promotores). Ex.: Via Certa | Pedidos faturados e entregas (a cada 15 min). Equipe: supervisores, vendedores e carteira loja × RCA (todo dia 02:00, domingo 03:00 carga completa). | O cadastro das lojas: a empresa cadastra no Horus. Tudo vai **só das lojas que já estão no Horus**, casadas por `codigo_externo` = `CODCLI`. |
+| `forca_de_vendas` (padrão) | Distribuidora com vendedores emitindo pedido no app | Cadastros (filiais, regiões, planos, cobranças, departamentos, seções, marcas, supervisores, vendedores, lojas, produtos, embalagens), comercial (preços, estoque, crédito, títulos) e pedidos/entregas. Opcional: pedido de venda do Horus para o Winthor. | — |
+
+## Instalação
+
+### 1. O que o servidor precisa
+
+- Acesso de rede ao Oracle do Winthor e à internet (HTTPS para a API do Horus).
+- **PHP 8.2 ou mais novo** com as extensões `oci8`, `mbstring`, `openssl`, `curl` e `json`.
+- **Oracle Instant Client** compatível com o `oci8` (mesmo esquema do Quasar Extrator: se ele já
+  roda no servidor, o PHP e o Instant Client dele servem).
+- **Composer**.
+
+Confira com `php -m`: a lista precisa ter `oci8`.
+
+### 2. Copiar o código
+
+```bash
+git clone https://github.com/ruggerin/trade.extrator.git horus-extrator
+cd horus-extrator
+composer install --no-dev
+cp .env.example .env          # no Windows: copy .env.example .env
+php artisan key:generate
+```
+
+Sem acesso ao repositório, copie a pasta do projeto **sem** a `vendor/`, a `storage/app/extrator/` e
+o `.env` (o `.env` de outro lugar tem senha) e rode os mesmos comandos a partir do `composer install`.
+
+### 3. Criar o token no Horus
+
+No admin do Horus, com um usuário ADMIN: **Integrações → Nova integração**.
+
+1. Escolha o perfil **ERP**.
+2. **Perfil `trade`:** mude para **Personalizado** e marque também **`lojas:ler`**. O extrator lê
+   `GET /lojas` para saber quais lojas já existem no Horus; o perfil ERP pronto não traz esse escopo,
+   e sem ele tudo para com **403**.
+3. Salve. O token aparece **uma vez só**: copie direto para o `.env` do servidor. Ele nunca vai para
+   o código nem para mensagem.
+
+### 4. Preencher o `.env`
+
+```dotenv
+# Horus
+HORUS_URL=https://<api do horus do cliente>/api/integracao/v1
+HORUS_TOKEN=<token do passo 3>
+
+# trade ou forca_de_vendas
+EXTRATOR_PERFIL=trade
+
+# Oracle do Winthor: usuário SÓ DE LEITURA
+ERP_DB_HOST=
+ERP_DB_PORT=1521
+ERP_DB_SERVICE_NAME=      # ou ERP_DB_DATABASE com o SID
+ERP_DB_USERNAME=
+ERP_DB_PASSWORD=
+# ERP_ESQUEMA=WINTHOR     # só se a base tiver cópias das tabelas em outros esquemas
+
+# Fuso do ERP
+APP_TIMEZONE=America/Manaus
+
+# Só no forca_de_vendas
+ERP_FILIAL=1
+ERP_REGIAO=1
+ERP_GRAVAR_PEDIDOS=false  # deixe false até homologar (ver "Pedido de venda do Horus para o Winthor")
+```
+
+### 5. Conferir antes de mandar qualquer coisa
+
+Nada nesta etapa grava no Horus nem no Winthor.
+
+1. **Estrutura do ERP.** As consultas ficam em `resources/sql/winthor/` (uma por rota) e foram
+   escritas pelo guia: as colunas podem ter outro nome na base do cliente. Levante as tabelas:
+
+   ```bash
+   php artisan horus:estrutura PCPEDC PCPEDI PCCLIENT PCUSUARI PCSUPERV
+   ```
+
+   Gera `storage/app/extrator/estrutura-*.md` com colunas, índices e 3 linhas de exemplo por tabela
+   (nome, documento, telefone, e-mail e endereço mascarados). Se uma consulta não bater, mande esse
+   arquivo para a equipe do Horus ou ajuste o `.sql`: o nome de cada coluna (`AS ...`) é o campo da API.
+
+2. **Lojas do Horus × clientes do ERP** (perfil `trade`):
+
+   ```bash
+   php artisan horus:conferir-lojas
+   ```
+
+   Mostra quantas lojas do Horus casam com um cliente do ERP e grava um CSV (abre no Excel) com as que
+   não casam: sem código, código que não existe, cliente excluído, código repetido, sem RCA. Quando
+   dá, sugere o código certo pelo CNPJ. **Loja que não casa não recebe pedido nem RCA**: mande o CSV
+   ao cliente para acertar o código externo no Horus e rode de novo.
+
+3. **Simulação** (o Horus valida e responde, mas não grava):
+
+   ```bash
+   # trade
+   php artisan horus:sincronizar --grupo=equipe --simular
+   php artisan horus:sincronizar --grupo=pedidos --simular
+
+   # forca_de_vendas
+   php artisan horus:sincronizar --simular
+   ```
+
+### 6. Primeira carga
+
+```bash
+php artisan horus:sincronizar --completa
+```
+
+Confira no admin do Horus (Integrações → a integração → Requisições) e na tela de pedidos de uma loja.
+
+### 7. Agendar
+
+O agendamento fica no próprio projeto (`routes/console.php`). O sistema só precisa chamar
+`php artisan schedule:run` **a cada minuto**.
+
+**Windows (Agendador de Tarefas)**, num prompt como administrador, ajustando os caminhos:
+
+```bat
+schtasks /Create /TN "Extrator Horus" /SC MINUTE /MO 1 /RU SYSTEM ^
+  /TR "\"C:\php\php.exe\" \"C:\horus-extrator\artisan\" schedule:run"
+```
+
+**Linux (cron)**, com `crontab -e` do usuário que é dono da pasta:
+
+```cron
+* * * * * cd /opt/horus-extrator && php artisan schedule:run >> /dev/null 2>&1
+```
+
+Confira o que vai rodar e quando com `php artisan schedule:list`.
+
+| Perfil | Rotina |
+|---|---|
+| ambos | `--grupo=pedidos` a cada 15 min |
+| `trade` | `--grupo=equipe` todo dia 02:00; `--completa` domingo 03:00 |
+| `forca_de_vendas` | `--grupo=cadastros` todo dia 02:00 (`--completa` domingo 03:00); `--grupo=comercial` a cada 30 min; `horus:enviar-pedidos` a cada 5 min (não faz nada com `ERP_GRAVAR_PEDIDOS=false`) |
+
+## Quando dá erro
+
+Log em `storage/logs/laravel.log`. Itens recusados pelo Horus em
+`storage/app/extrator/recusados-AAAA-MM-DD.jsonl`. O comando termina com erro quando alguma rota falha,
+para o monitor avisar; uma rota que falha não impede as outras.
+
+| Sinal | Causa provável | O que fazer |
 |---|---|---|
-| `cadastros` | filiais, regioes, tipos-venda, planos-pagamento, cobrancas, departamentos, secoes, marcas, supervisores, vendedores, lojas (com a carteira e o plano/cobrança padrão), produtos (com preço), embalagens | todo dia 02:00; domingo 03:00 carga completa |
-| `comercial` | precos (só o que mudou), produtos-filiais (estoque, múltiplo e venda bloqueada por filial), creditos (com bloqueio do cliente), titulos (abertos e pagos desde a última vez) | a cada 30 min |
-| `pedidos` | pedidos (faturados), entregas | a cada 15 min, só o que mudou |
-| `equipe` | supervisores, vendedores, carteira (loja × RCA) | **só no perfil `trade`**: todo dia 02:00; domingo 03:00 carga completa |
+| `Horus 401` | Token errado, revogado ou pausado | Conferir no admin (Integrações) e gerar outro |
+| `Horus 403` | Falta escopo no token | No `trade`, quase sempre `lojas:ler` (passo 3) |
+| `Horus 422` em toda a rota | Campo obrigatório faltando na consulta | Ler a mensagem; ajustar o `.sql` da rota |
+| `ORA-12541` / `ORA-12514` | Oracle inacessível ou serviço errado | Host, porta e `ERP_DB_SERVICE_NAME` |
+| `ORA-01017` | Usuário ou senha do Oracle | `ERP_DB_USERNAME` / `ERP_DB_PASSWORD` |
+| `ORA-00904` / `ORA-00942` | Coluna ou tabela não existe nessa base | `horus:estrutura` e ajustar o `.sql` |
+| `Call to undefined function oci_connect` | Extensão `oci8` não carregada | `php.ini` e Instant Client no `PATH` |
+| "sumiram do ERP e NÃO foram inativados" | Trava de inativação (ver abaixo) | Conferir a consulta; depois `--inativar-sumidos` |
 
-**Perfil `trade`** (`EXTRATOR_PERFIL=trade`, docs/125 e docs/129): a empresa de trade cadastra as lojas
-no Horus. O extrator manda só `pedidos` e `equipe`, sempre só das lojas que já estão no Horus (lidas
-em `GET /lojas`, casadas por `codigo_externo` = `CODCLI`). Ele nunca manda `lojas`, e a carteira só
-liga a loja aos RCAs (`CODUSUR1`/`CODUSUR2`). Cada loja vai inteira num lote, porque a API substitui
-a carteira de cada loja que recebe. Se a loja perde todos os RCAs no ERP, o Horus não é esvaziado:
-o vínculo antigo continua até a loja ganhar outro RCA.
-
-Ainda **não** faz: importar no Winthor o pedido de venda tirado no app (fila `GET /pedidos-venda` e
-`PUT /pedidos-venda/retorno`). Depende de confirmar como o Winthor do cliente importa pedido de força
-de vendas.
-
-## Instalação no servidor do cliente
-
-1. PHP 8.2+ com a extensão `oci8` e o **Oracle Instant Client** (o mesmo esquema do Quasar Extrator).
-2. `composer install --no-dev` e `cp .env.example .env` e `php artisan key:generate`.
-3. Preencher no `.env`:
-   - `HORUS_URL` e `HORUS_TOKEN` (token criado por um ADMIN no Horus, tela **Integrações**, perfil
-     **ERP**; aparece uma vez; nunca vai para o código);
-   - `ERP_DB_*` com um usuário **só de leitura** do Oracle;
-   - `ERP_REGIAO` (região do `preco_tabela` de reserva do produto; o preço de verdade vai por `precos`,
-     todas as regiões) e `ERP_FILIAL` (só se alguma consulta filtrar por `:filial`);
-   - `APP_TIMEZONE` (fuso do ERP; padrão `America/Manaus`).
-4. **Conferir as consultas** em `resources/sql/winthor/` (uma por rota). As colunas são sugestões do
-   guia: ajuste para a base do cliente. O nome de cada coluna (`AS ...`) é o campo da API do Horus.
-5. **Empresa de trade:** antes de tudo, `php artisan horus:conferir-lojas` (só leitura). Ele mostra
-   quantas lojas do Horus casam com um cliente do ERP e grava um CSV com as que não casam: sem
-   código, código que não existe, cliente excluído, código repetido, sem RCA. Quando dá, sugere o
-   código certo pelo CNPJ. Mande o CSV ao cliente para acertar os códigos no Horus.
-6. Testar sem gravar nada no Horus: `php artisan horus:sincronizar --simular` (no trade:
-   `--grupo=equipe --simular` e `--grupo=pedidos --simular`).
-7. Primeira carga: `php artisan horus:sincronizar --completa`.
-8. Agendar `php artisan schedule:run` a cada minuto (cron no Linux; Agendador de Tarefas no Windows).
+Erro do Oracle aparece só com o código `ORA-` no console e no log, porque a mensagem do driver traz a
+string de conexão com usuário e senha.
 
 ## Comandos
 
 ```bash
-php artisan horus:sincronizar                     # todas as rotas
+php artisan horus:sincronizar                     # todas as rotas do perfil
 php artisan horus:sincronizar lojas produtos      # só essas (sempre na ordem da carga)
 php artisan horus:sincronizar --grupo=comercial   # um grupo
 php artisan horus:sincronizar --completa          # ignora a última extração
 php artisan horus:sincronizar --simular           # valida no Horus sem gravar
-php artisan horus:conferir-lojas                  # trade: lojas do Horus × clientes do ERP (só leitura, gera CSV)
+php artisan horus:conferir-lojas                  # lojas do Horus × clientes do ERP (só leitura, gera CSV)
+php artisan horus:estrutura [TABELAS...]          # levanta a estrutura do ERP (só leitura)
+php artisan horus:estrutura --procurar=ROTA       # tabelas com ROTA no nome
+php artisan horus:enviar-pedidos [--simular]      # pedido de venda do Horus para o Winthor
 ```
 
-Erro de conexão com o Oracle aparece só com o código `ORA-` no console e no log: a mensagem do
-driver traz a string de conexão com usuário e senha.
+## Como se comporta
 
-O comando termina com erro quando alguma rota falha (ERP fora do ar, token revogado, tentativas
-esgotadas), para o monitor avisar. Uma rota que falha não impede as outras.
+- **Lotes** no limite de cada rota, com `Idempotency-Key` por lote: repetir não grava duas vezes.
+- **429**: espera o `Retry-After`. **5xx/sem conexão**: tenta de novo em 5 s, 30 s e 2 min, com a mesma
+  chave. **401/403/422**: para a rota na hora (não adianta repetir) e mostra o motivo do Horus.
+- **Só o que mudou**, de dois jeitos:
+  - **Incremental** (pedidos, entregas, títulos, preços): a consulta lê só o que mudou desde a
+    marca. A marca só avança depois que o Horus aceitou, e é a hora do início da leitura.
+  - **Comparada** (os cadastros e a equipe, com `chave` no config): a consulta lê tudo, e o extrator
+    compara cada item com a última execução (`storage/app/extrator/retrato-<rota>.json`). Só vai o
+    que é novo ou mudou. Item recusado vai de novo na próxima.
+- **O que sumiu do ERP vai como inativo** nas rotas com `sumido_inativa` (lojas, produtos,
+  vendedores, rotas, embalagens...): apagado no Winthor, ou saiu do filtro da consulta.
+  - **Trava:** se sumir mais de 20% do que veio da última vez (e mais de 10 itens), nada é
+    inativado, o resto da rota vai normalmente, e o comando termina com erro para o monitor avisar.
+    Conferida a consulta, `php artisan horus:sincronizar <rota> --inativar-sumidos` confirma.
+  - Crédito e estoque por filial não têm `ativo` no Horus: o sumido só sai do retrato.
+- **Carga completa** (`--completa`, domingo às 3h) manda tudo, mudado ou não. Desfaz no Horus o que
+  alguém editou à mão num cadastro que vem do ERP.
+- **Retrato apagado** (pasta de estado limpa): a próxima execução manda tudo de novo, sem inativar
+  nada, e volta a comparar.
+- **Itens recusados** não derrubam o lote: vão para `storage/app/extrator/recusados-AAAA-MM-DD.jsonl`
+  para alguém corrigir no ERP.
+- **Perfil `trade`:** cada loja vai inteira num lote, porque a API substitui a carteira de cada loja
+  que recebe. Se a loja perde todos os RCAs no ERP, o Horus não é esvaziado: o vínculo antigo continua
+  até a loja ganhar outro RCA.
 
-### Pedido de venda do Horus para o Winthor
+## Pedido de venda do Horus para o Winthor
+
+Só no perfil `forca_de_vendas`, e **desligado por padrão**.
 
 ```bash
 php artisan horus:enviar-pedidos --simular        # monta as linhas e mostra a primeira; não grava nada
@@ -83,49 +230,8 @@ a posição da `PCPEDC` vai ao Horus quando muda.
 
 - O número do pedido no Winthor (`NUMPEDRCA`) é o `numero` do pedido no Horus, igual no reenvio:
   pedido que já está na fila não é gravado de novo. O rejeitado é trocado pelo corrigido.
-- **Desligado por padrão.** Precisa de um usuário Oracle com `INSERT` na `PCPEDCFV`/`PCPEDIFV`
-  (`ERP_CONEXAO_PEDIDOS` se for outra conexão). Homologar antes de ligar; nunca testar gravação
-  numa base de produção.
-- Agendado a cada 5 minutos (`routes/console.php`); sem `ERP_GRAVAR_PEDIDOS`, não faz nada.
-
-### Levantar a estrutura do ERP (antes de escrever ou conferir consultas)
-
-```bash
-php artisan horus:estrutura                       # tabelas e buscas do config (extrator.estudo)
-php artisan horus:estrutura PCROTACLI PCMETA      # só essas
-php artisan horus:estrutura --procurar=ROTA       # tabelas com ROTA no nome
-php artisan horus:estrutura --amostra=0           # sem linhas de exemplo
-```
-
-Gera um Markdown na pasta de estado (`storage/app/extrator/estrutura-*.md`) com colunas, tipos,
-comentários, índices, linhas estimadas e 3 linhas de exemplo por tabela, com nome, documento,
-telefone, e-mail, endereço e observação mascarados. Só leitura; não manda nada para o Horus. O
-arquivo é o que a equipe do Horus precisa para escrever as consultas (docs/124 do Horus).
-`ERP_ESQUEMA` limita a um dono (ex.: `WINTHOR`) quando a base tem cópias em outros esquemas.
-
-## Como se comporta
-
-- **Lotes** no limite de cada rota, com `Idempotency-Key` por lote: repetir não grava duas vezes.
-- **429**: espera o `Retry-After`. **5xx/sem conexão**: tenta de novo em 5 s, 30 s e 2 min, com a mesma
-  chave. **401/403/422**: para a rota na hora (não adianta repetir) e mostra o motivo do Horus.
-- **Só o que mudou**, de dois jeitos:
-  - **Incremental** (pedidos, entregas, títulos, preços): a consulta lê só o que mudou desde a
-    marca. A marca só avança depois que o Horus aceitou, e é a hora do início da leitura.
-  - **Comparada** (os cadastros, com `chave` no config): a consulta lê tudo, e o extrator compara
-    cada item com a última execução (`storage/app/extrator/retrato-<rota>.json`). Só vai o que é
-    novo ou mudou. Item recusado vai de novo na próxima.
-- **O que sumiu do ERP vai como inativo** nas rotas com `sumido_inativa` (lojas, produtos,
-  vendedores, rotas, embalagens...): apagado no Winthor, ou saiu do filtro da consulta.
-  - **Trava:** se sumir mais de 20% do que veio da última vez (e mais de 10 itens), nada é
-    inativado, o resto da rota vai normalmente, e o comando termina com erro para o monitor avisar.
-    Conferida a consulta, `php artisan horus:sincronizar <rota> --inativar-sumidos` confirma.
-  - Crédito e estoque por filial não têm `ativo` no Horus: o sumido só sai do retrato.
-- **Carga completa** (`--completa`, domingo às 3h) manda tudo, mudado ou não. Desfaz no Horus o que
-  alguém editou à mão num cadastro que vem do ERP.
-- **Retrato apagado** (pasta de estado limpa): a próxima execução manda tudo de novo, sem inativar
-  nada, e volta a comparar.
-- **Itens recusados** (ex.: loja sem coordenada) não derrubam o lote: vão para
-  `storage/app/extrator/recusados-AAAA-MM-DD.jsonl` para alguém corrigir no ERP.
+- Precisa de um usuário Oracle com `INSERT` na `PCPEDCFV`/`PCPEDIFV` (`ERP_CONEXAO_PEDIDOS` se for
+  outra conexão). **Homologar antes de ligar; nunca testar gravação numa base de produção.**
 
 ## Desenvolvimento
 
@@ -135,5 +241,5 @@ php artisan test
 
 Os testes não precisam de Oracle nem do Horus: a fonte do ERP e a API são falsas nos testes, e o
 envio de pedidos grava num SQLite em memória com as tabelas da fila do Winthor (precisa da extensão
-`pdo_sqlite`). Para
-outro ERP, implemente `App\Erp\FonteErp` e troque o vínculo em `AppServiceProvider`.
+`pdo_sqlite`). Para outro ERP, implemente `App\Erp\FonteErp` e troque o vínculo em
+`AppServiceProvider`.
