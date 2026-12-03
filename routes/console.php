@@ -12,7 +12,8 @@ use Illuminate\Support\Facades\Schedule;
 Schedule::command('horus:sincronizar --grupo=pedidos')->everyFifteenMinutes()->withoutOverlapping(60);
 
 // Empresa de trade (EXTRATOR_PERFIL=trade, docs/125 e docs/129): os pedidos acima e a equipe
-// comercial com a carteira loja × RCA (a carteira do gestor depende dela), só das lojas do Horus.
+// comercial com a carteira loja × RCA (a carteira do gestor depende dela) e a rede de clientes,
+// só das lojas do Horus.
 if (config('extrator.perfil') === 'trade') {
     Schedule::command('horus:sincronizar --grupo=equipe')->dailyAt('02:00')->withoutOverlapping(60);
     Schedule::command('horus:sincronizar --grupo=equipe --completa')->weeklyOn(0, '03:00')->withoutOverlapping(120);

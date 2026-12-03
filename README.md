@@ -14,8 +14,8 @@ O perfil vem do `.env` (`EXTRATOR_PERFIL`) e decide o que o extrator manda.
 
 | Perfil | Para quem | O que manda | O que **não** manda |
 |---|---|---|---|
-| `trade` | Empresa de trade marketing (promotores). Ex.: Via Certa | Pedidos faturados e entregas (a cada 15 min). Equipe: supervisores, vendedores e carteira loja × RCA (todo dia 02:00, domingo 03:00 carga completa). | O cadastro das lojas: a empresa cadastra no Horus. Tudo vai **só das lojas que já estão no Horus**, casadas por `codigo_externo` = `CODCLI`. |
-| `forca_de_vendas` (padrão) | Distribuidora com vendedores emitindo pedido no app | Cadastros (filiais, regiões, planos, cobranças, departamentos, seções, marcas, supervisores, vendedores, lojas, produtos, embalagens), comercial (preços, estoque, crédito, títulos) e pedidos/entregas. Opcional: pedido de venda do Horus para o Winthor. | — |
+| `trade` | Empresa de trade marketing (promotores). Ex.: Via Certa | Pedidos faturados e entregas (a cada 15 min). Equipe: supervisores, vendedores, carteira loja × RCA, redes de clientes e a rede de cada loja (todo dia 02:00, domingo 03:00 carga completa). | O resto do cadastro das lojas: a empresa cadastra no Horus. Tudo vai **só das lojas que já estão no Horus**, casadas por `codigo_externo` = `CODCLI`. |
+| `forca_de_vendas` (padrão) | Distribuidora com vendedores emitindo pedido no app | Cadastros (filiais, regiões, planos, cobranças, departamentos, seções, marcas, supervisores, vendedores, redes, lojas com a rede, produtos, embalagens), comercial (preços, estoque, crédito, títulos) e pedidos/entregas. Opcional: pedido de venda do Horus para o Winthor. | — |
 
 ## Instalação
 
@@ -174,7 +174,7 @@ string de conexão com usuário e senha.
 ## Comandos
 
 ```bash
-php artisan horus:sincronizar                     # todas as rotas do perfil
+php artisan horus:sincronizar                     # as rotas do perfil (no trade, nunca o cadastro de lojas)
 php artisan horus:sincronizar lojas produtos      # só essas (sempre na ordem da carga)
 php artisan horus:sincronizar --grupo=comercial   # um grupo
 php artisan horus:sincronizar --completa          # ignora a última extração
@@ -208,6 +208,10 @@ php artisan horus:enviar-pedidos [--simular]      # pedido de venda do Horus par
   nada, e volta a comparar.
 - **Itens recusados** não derrubam o lote: vão para `storage/app/extrator/recusados-AAAA-MM-DD.jsonl`
   para alguém corrigir no ERP.
+- **Rede de clientes** (`PCREDECLIENTE`): `redes` manda as redes pelo nome (a API casa a rede da
+  loja pelo nome), sempre antes das lojas. No `trade`, `lojas-rede` manda `PUT /lojas` só com o
+  código e a rede, das lojas que já estão no Horus: o resto do cadastro não muda. Cliente que sai da
+  rede no Winthor continua com a rede antiga no Horus; tire pelo admin.
 - **Perfil `trade`:** cada loja vai inteira num lote, porque a API substitui a carteira de cada loja
   que recebe. Se a loja perde todos os RCAs no ERP, o Horus não é esvaziado: o vínculo antigo continua
   até a loja ganhar outro RCA.

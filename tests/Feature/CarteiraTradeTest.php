@@ -155,7 +155,7 @@ class CarteiraTradeTest extends TestCase
 
     public function test_grupo_equipe_do_trade_tem_a_carteira_e_nao_tem_lojas(): void
     {
-        $this->assertSame(['supervisores', 'vendedores', 'carteira'], config('extrator.grupos.equipe'));
+        $this->assertSame(['supervisores', 'vendedores', 'carteira', 'redes', 'lojas-rede'], config('extrator.grupos.equipe'));
         $this->assertNotContains('carteira', config('extrator.grupos.cadastros'));  // força de vendas: vai com a loja
         // Ordem da carga: vendedores antes da carteira (a API recusa vendedor desconhecido).
         $ordem = array_keys(config('extrator.rotas'));

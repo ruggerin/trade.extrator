@@ -25,6 +25,10 @@ use InvalidArgumentException;
  * lojas atendidas; o item de loja que não está no Horus fica de fora (contado, não recusado). A
  * lista de lojas vem de `GET /lojas` uma vez por execução. Vale também nas rotas comparadas (a
  * carteira, docs/129): a loja de fora nem entra no retrato, e vai como nova quando chegar ao Horus.
+ * O item aponta a loja por `codigo_externo_loja`, ou pelo campo de `campo_loja`.
+ *
+ * `endpoint`: a rota da API, quando não é o nome da rota do extrator. A rede da loja da empresa de
+ * trade (`lojas-rede`) vai para `PUT /lojas` só com o código e a rede.
  *
  * `completa` ignora a marca e o retrato (manda tudo, e o Horus devolve `unchanged` para o que não
  * mudou). Simulação (`dry_run`) não avança a marca nem grava o retrato.
@@ -62,9 +66,9 @@ class Sincronizador
             $foraDoHorus = 0;
             $itens = $this->fonte->ler($rota, $desde);
             if ($config['so_lojas_do_horus'] ?? false) {
-                $itens = $this->soLojasDoHorus($itens, $foraDoHorus);
+                $itens = $this->soLojasDoHorus($itens, $foraDoHorus, $config['campo_loja'] ?? 'codigo_externo_loja');
             }
-            $resultado = $this->horus->enviar($rota, $itens, $lote, $simular);
+            $resultado = $this->horus->enviar($config['endpoint'] ?? $rota, $itens, $lote, $simular);
             $resultado->foraDoHorus = $foraDoHorus;
         } else {
             $resultado = $this->comparada($rota, $config, $lote, $completa, $simular, $inativarSumidos);
@@ -84,12 +88,13 @@ class Sincronizador
         $foraDoHorus = 0;
         $itens = $this->fonte->ler($rota, null);
         if ($config['so_lojas_do_horus'] ?? false) {
-            $itens = $this->soLojasDoHorus($itens, $foraDoHorus);
+            $itens = $this->soLojasDoHorus($itens, $foraDoHorus, $config['campo_loja'] ?? 'codigo_externo_loja');
         }
+        $endpoint = $config['endpoint'] ?? $rota;
         $mudaram = $comparacao->filtrar($itens, $completa);
         $resultado = ($config['pares_vendedor_loja'] ?? false)
-            ? $this->enviarParesPorLoja($rota, $mudaram, $lote, $simular)
-            : $this->horus->enviar($rota, $mudaram, $lote, $simular);
+            ? $this->enviarParesPorLoja($endpoint, $mudaram, $lote, $simular)
+            : $this->horus->enviar($endpoint, $mudaram, $lote, $simular);
         $resultado->foraDoHorus = $foraDoHorus;
         $resultado->iguais = $comparacao->semMudanca($completa);
         $recusados = array_column($resultado->recusados, 'item');
@@ -99,7 +104,7 @@ class Sincronizador
         if ($sumidos && ! $inativarSumidos && $this->sumicoGrande(count($sumidos), $comparacao->totalRetrato())) {
             $resultado->sumidosRetidos = count($sumidos);
         } elseif ($sumidos) {
-            $inativos = $this->horus->enviar($rota, array_map(fn ($c) => $comparacao->inativo($c), $sumidos), $lote, $simular);
+            $inativos = $this->horus->enviar($endpoint, array_map(fn ($c) => $comparacao->inativo($c), $sumidos), $lote, $simular);
             $resultado->juntar($inativos);
             $resultado->inativados = count($sumidos) - count($inativos->recusados);
             $inativou = true;
@@ -149,7 +154,7 @@ class Sincronizador
      * @param  iterable<array<string, mixed>>  $itens
      * @return \Generator<array<string, mixed>>
      */
-    private function soLojasDoHorus(iterable $itens, int &$fora): \Generator
+    private function soLojasDoHorus(iterable $itens, int &$fora, string $campoLoja): \Generator
     {
         if ($this->lojasDoHorus === null) {
             $this->lojasDoHorus = [];
@@ -160,7 +165,7 @@ class Sincronizador
             }
         }
         foreach ($itens as $item) {
-            if (isset($this->lojasDoHorus[(string) ($item['codigo_externo_loja'] ?? '')])) {
+            if (isset($this->lojasDoHorus[(string) ($item[$campoLoja] ?? '')])) {
                 yield $item;
             } else {
                 $fora++;

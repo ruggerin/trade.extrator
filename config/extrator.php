@@ -86,6 +86,8 @@ return [
         'marcas' => ['lote' => 500, 'incremental' => false, 'chave' => ['descricao'], 'sumido_inativa' => true],
         'supervisores' => ['lote' => 5000, 'incremental' => false, 'chave' => ['codigo_externo'], 'sumido_inativa' => true],
         'vendedores' => ['lote' => 5000, 'incremental' => false, 'chave' => ['codigo_externo'], 'sumido_inativa' => true],
+        // Rede de clientes (PCREDECLIENTE). A API casa a rede pelo nome, então vai antes das lojas.
+        'redes' => ['lote' => 500, 'incremental' => false, 'chave' => ['descricao'], 'sumido_inativa' => true],
         // A loja leva a carteira (vendedores) e o plano/cobrança padrão.
         'lojas' => ['lote' => 500, 'incremental' => false, 'chave' => ['codigo_externo'], 'sumido_inativa' => true],
         'creditos' => ['lote' => 500, 'incremental' => false, 'chave' => ['codigo_externo_loja']],
@@ -111,14 +113,25 @@ return [
         // só das lojas do Horus. Lê uma linha por loja (com a lista de RCAs) e manda um par por RCA,
         // nunca partindo a loja entre dois lotes: a API substitui a carteira de cada loja do lote.
         'carteira' => ['lote' => 5000, 'incremental' => false, 'chave' => ['codigo_externo_loja'], 'pares_vendedor_loja' => true, 'so_lojas_do_horus' => (bool) env('ERP_SO_LOJAS_DO_HORUS', env('EXTRATOR_PERFIL') === 'trade')],
+        // Rede da loja para a empresa de trade: PUT /lojas só com o código e a rede, das lojas que já
+        // estão no Horus. Loja existente não exige o resto do cadastro, e o que não vem não muda.
+        'lojas-rede' => ['lote' => 500, 'incremental' => false, 'chave' => ['codigo_externo'], 'endpoint' => 'lojas', 'campo_loja' => 'codigo_externo', 'so_lojas_do_horus' => true],
     ],
 
     // Grupos para o agendamento (routes/console.php).
     'grupos' => [
-        'cadastros' => ['filiais', 'regioes', 'tipos-venda', 'planos-pagamento', 'cobrancas', 'departamentos', 'secoes', 'marcas', 'supervisores', 'vendedores', 'lojas', 'rotas', 'produtos', 'embalagens', 'metas'],
+        'cadastros' => ['filiais', 'regioes', 'tipos-venda', 'planos-pagamento', 'cobrancas', 'departamentos', 'secoes', 'marcas', 'supervisores', 'vendedores', 'redes', 'lojas', 'rotas', 'produtos', 'embalagens', 'metas'],
         'comercial' => ['precos', 'produtos-filiais', 'creditos', 'titulos'],
         'pedidos' => ['pedidos', 'entregas'],
-        // Empresa de trade (docs/129 F1): a equipe comercial e a carteira, sem o cadastro da loja.
-        'equipe' => ['supervisores', 'vendedores', 'carteira'],
+        // Empresa de trade (docs/129 F1): a equipe comercial, a carteira e a rede da loja, sem o resto
+        // do cadastro da loja.
+        'equipe' => ['supervisores', 'vendedores', 'carteira', 'redes', 'lojas-rede'],
+    ],
+
+    // O que `horus:sincronizar` sem rota nem grupo roda em cada perfil. A empresa de trade nunca
+    // recebe os clientes do ERP (`lojas`): rodar tudo mandaria a base inteira para o Horus.
+    'perfis' => [
+        'forca_de_vendas' => ['cadastros', 'comercial', 'pedidos'],
+        'trade' => ['pedidos', 'equipe'],
     ],
 ];

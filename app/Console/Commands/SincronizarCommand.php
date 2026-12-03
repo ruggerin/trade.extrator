@@ -14,9 +14,9 @@ use Throwable;
 /**
  * `php artisan horus:sincronizar` — manda o ERP para o Horus, rota a rota, na ordem da carga.
  *
- *   horus:sincronizar                     todas as rotas, só o que mudou
+ *   horus:sincronizar                     as rotas do perfil (config extrator.perfis), só o que mudou
  *   horus:sincronizar lojas produtos      só essas
- *   horus:sincronizar --grupo=comercial   um grupo do config (cadastros, comercial, pedidos)
+ *   horus:sincronizar --grupo=comercial   um grupo do config (cadastros, comercial, pedidos, equipe)
  *   horus:sincronizar --completa          ignora a marca (carga inteira)
  *   horus:sincronizar --simular           dry_run: valida no Horus sem gravar nada
  *   horus:sincronizar --inativar-sumidos  confirma um sumiço grande (ver Sincronizador)
@@ -26,8 +26,8 @@ use Throwable;
  */
 class SincronizarCommand extends Command
 {
-    protected $signature = 'horus:sincronizar {rotas?* : rotas na ordem desejada; vazio = todas}
-        {--grupo= : cadastros, comercial ou pedidos}
+    protected $signature = 'horus:sincronizar {rotas?* : rotas na ordem desejada; vazio = as do perfil}
+        {--grupo= : cadastros, comercial, pedidos ou equipe}
         {--completa : manda tudo, ignorando a última extração}
         {--simular : valida no Horus sem gravar}
         {--inativar-sumidos : inativa no Horus o que sumiu do ERP mesmo quando é muita coisa}';
@@ -110,7 +110,19 @@ class SincronizarCommand extends Command
             return null;
         }
 
+        // Sem rota nem grupo: as rotas do perfil (no trade, nunca o cadastro de lojas do ERP).
+        if (! $pedidas) {
+            $perfil = (string) config('extrator.perfil');
+            $grupos = config("extrator.perfis.{$perfil}");
+            if (! is_array($grupos)) {
+                $this->error("Perfil desconhecido: {$perfil}. Use forca_de_vendas ou trade em EXTRATOR_PERFIL.");
+
+                return null;
+            }
+            $pedidas = array_merge(...array_map(fn ($g) => (array) config("extrator.grupos.{$g}", []), $grupos));
+        }
+
         // Sempre na ordem da carga (config), mesmo que pedidas fora de ordem.
-        return $pedidas ? array_values(array_intersect($conhecidas, $pedidas)) : $conhecidas;
+        return array_values(array_intersect($conhecidas, $pedidas));
     }
 }
