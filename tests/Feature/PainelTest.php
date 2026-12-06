@@ -248,7 +248,7 @@ class PainelTest extends TestCase
 
     private function logado(): static
     {
-        return $this->withSession(['painel.logado' => true]);
+        return $this->withSession(['painel.emergencia' => true]);
     }
 
     private function evento(string $comando): \Illuminate\Console\Scheduling\Event

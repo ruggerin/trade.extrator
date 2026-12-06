@@ -32,4 +32,10 @@ class McpToken extends Model
     {
         return $this->ativo && ! $this->expirado();
     }
+
+    /** ativo | revogado | expirado, para o painel. */
+    public function situacao(): string
+    {
+        return ! $this->ativo ? 'revogado' : ($this->expirado() ? 'expirado' : 'ativo');
+    }
 }

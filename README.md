@@ -167,8 +167,16 @@ do agendador ficou presa e ele pula a tarefa sem avisar até ela expirar, o que 
 **Atrasada** quer dizer que a tarefa não rodou no horário. Quase sempre é o `schedule:run` do passo 7
 que parou.
 
-1. No `.env`, defina uma senha: `PAINEL_SENHA=uma-senha-forte`. Sem ela, o painel não existe (a página
-   responde 404).
+1. Defina quem entra. Sem nenhum dos dois, o painel não existe (a página responde 404).
+   - **Usuários com e-mail** (recomendado; precisa do banco SQLite do extrator, ver "Servidor MCP"):
+     ```bash
+     php artisan painel:usuario ana@cliente.com.br --admin   # pede a senha (mínimo 10 caracteres)
+     ```
+     `--admin` abre a seção MCP. Outras opções: `--senha` (trocar a senha), `--sem-admin`, `--remover`.
+   - **Senha de emergência**: `PAINEL_SENHA=uma-senha-forte` no `.env`. Entra deixando o e-mail vazio,
+     vale como administrador e aparece na auditoria como `PAINEL_SENHA`.
+
+   Login: 5 tentativas por minuto por e-mail e IP.
 2. Suba o servidor da página, que fica separado do agendador:
    ```bash
    php artisan serve --host=127.0.0.1 --port=8099 --no-reload
@@ -178,7 +186,17 @@ que parou.
    schtasks /Create /TN "Extrator Horus - painel" /SC ONSTART /RU SYSTEM ^
      /TR "\"C:\php\php.exe\" \"C:\horus-extrator\artisan\" serve --host=127.0.0.1 --port=8099 --no-reload"
    ```
-3. Abra `http://127.0.0.1:8099` no próprio servidor e entre com a senha.
+3. Abra `http://127.0.0.1:8099` no próprio servidor e entre.
+
+Com `MCP_HABILITADO=true`, os administradores veem também as abas do MCP:
+
+| Aba | O que tem |
+|---|---|
+| MCP | Tokens valendo, chamadas e erros em 7 dias, quem mais usa, tools mais usadas, últimas falhas |
+| Tokens | Criar (o valor aparece uma vez, com a configuração do Claude pronta), editar grupos e tools, validade, gerar novo valor, revogar, reativar, importar os do `.env` |
+| Tools | Por grupo, com argumentos e uso em 30 dias; ligar e desligar para todos |
+| Uso | Cada chamada, com filtro por pessoa, tool, período e erro. Grava os argumentos, nunca a resposta |
+| Auditoria | Quem criou, alterou, revogou e desligou o quê |
 
 Com `127.0.0.1`, só o próprio servidor abre a página. Para abrir de outro computador da rede, troque por
 `--host=0.0.0.0` e libere a porta 8099 no firewall **só para a rede interna**. A página é HTTP simples:
@@ -186,6 +204,22 @@ não exponha essa porta para a internet.
 
 O histórico fica em `storage/app/extrator/execucoes.json` (as últimas 300 execuções;
 `PAINEL_MANTER_EXECUCOES` muda o número). Ele começa a ser gravado com ou sem o painel ligado.
+
+## Servidor MCP (opcional)
+
+O Claude dos gestores consulta o Winthor pelo extrator, só com SELECT (plano completo no docs/133 do
+Horus). Desligado por padrão: sem `MCP_HABILITADO=true`, `/mcp` responde 404.
+
+1. Habilite `pdo_sqlite` e `sqlite3` no `php.ini`. No `.env`: `DB_CONNECTION=sqlite` (o arquivo padrão é
+   `database/database.sqlite`). O Oracle do cliente nunca recebe escrita: tokens, uso e auditoria ficam
+   nesse SQLite.
+2. `php artisan migrate --force`
+3. `MCP_HABILITADO=true` no `.env`.
+4. Crie o administrador: `php artisan painel:usuario voce@cliente.com.br --admin`.
+5. No painel, aba Tokens: um token por pessoa, com os grupos que ela pode consultar.
+
+Para a internet, publique só o caminho `/mcp` (Cloudflare Tunnel, docs/133 D9). O painel fica na rede
+interna.
 
 ## Quando dá erro
 

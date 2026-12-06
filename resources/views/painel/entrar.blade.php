@@ -9,13 +9,22 @@
         <div style="font-weight: 650; font-size: 16px;">Extrator Horus</div>
         <div class="fraco" style="margin-bottom: 18px;">Painel de acompanhamento</div>
 
-        <label for="senha" style="display: block; font-weight: 600; font-size: 13px; margin-bottom: 4px;">Senha do painel</label>
-        <input id="senha" name="senha" type="password" autocomplete="current-password" autofocus required
-               style="width: 100%; font: inherit; padding: 8px 10px; border: 1px solid var(--n300); border-radius: 7px;">
+        @if ($comUsuarios)
+            <label for="email" class="rotulo">E-mail</label>
+            <input id="email" name="email" type="email" autocomplete="username" value="{{ old('email') }}" autofocus class="campo">
+            @if ($comEmergencia)
+                <div class="fraco" style="margin-top: 4px;">Vazio para entrar com a <span class="cmd">PAINEL_SENHA</span>.</div>
+            @endif
+        @endif
+
+        <label for="senha" class="rotulo" style="margin-top: 14px;">{{ $comUsuarios ? 'Senha' : 'Senha do painel' }}</label>
+        <input id="senha" name="senha" type="password" autocomplete="current-password" {{ $comUsuarios ? '' : 'autofocus' }} required class="campo">
         @error('senha')
             <div style="color: var(--vermelho-700); font-size: 13px; margin-top: 6px;">{{ $message }}</div>
         @enderror
-        <div class="fraco" style="margin-top: 6px;">É a <span class="cmd">PAINEL_SENHA</span> do .env do extrator.</div>
+        @unless ($comUsuarios)
+            <div class="fraco" style="margin-top: 6px;">É a <span class="cmd">PAINEL_SENHA</span> do .env do extrator.</div>
+        @endunless
 
         <button type="submit" class="primario" style="width: 100%; margin-top: 18px;">Entrar</button>
     </form>
