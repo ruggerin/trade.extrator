@@ -30,3 +30,8 @@ if (config('extrator.perfil') !== 'trade') {
     // Pedido de venda do Horus para o Winthor e a situação de volta. Sem ERP_GRAVAR_PEDIDOS, não faz nada.
     Schedule::command('horus:enviar-pedidos')->description('Pedidos de venda para o Winthor')->everyFiveMinutes()->withoutOverlapping(30);
 }
+
+if (config('mcp.habilitado')) {
+    // Log de uso do MCP: guarda MCP_LOGS_DIAS (docs/133 §3.4).
+    Schedule::command('model:prune', ['--model' => [\App\Models\McpLog::class]])->description('Limpa o log de uso do MCP')->dailyAt('04:30');
+}
