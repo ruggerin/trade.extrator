@@ -7,7 +7,8 @@
 -- de coordenadas da base; cliente sem coordenada volta recusado no log.
 SELECT C.CODCLI       AS CODIGO_EXTERNO,
        C.CLIENTE      AS RAZAO_SOCIAL,
-       NVL(C.FANTASIA, C.CLIENTE) AS FANTASIA,
+       -- Fantasia em branco (só espaços) também cai para a razão social: NVL não pega espaço.
+       NVL(TRIM(C.FANTASIA), TRIM(C.CLIENTE)) AS FANTASIA,
        C.CGCENT       AS CNPJ,
        C.ENDERENT     AS ENDERECO,
        C.NUMEROENT    AS NUMERO,
