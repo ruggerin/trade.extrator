@@ -21,6 +21,10 @@ return [
     'cliente' => [
         // Supervisores que não entram nas listas de equipe (ex.: o código de "sem supervisor").
         'supervisores_fora' => array_values(array_filter(array_map('trim', explode(',', (string) env('MCP_SUPERVISORES_FORA', ''))), 'strlen')),
+        // Filiais que as tools de estoque somam quando o codfilial não vem (ex.: só as de venda). Vazio = todas.
+        'estoque_filiais' => array_values(array_filter(array_map('trim', explode(',', (string) env('MCP_ESTOQUE_FILIAIS', ''))), 'strlen')),
+        // Região de preço (PCTABPR.NUMREGIAO) do valor a preço de venda no estoque. Padrão: a mesma da carga (ERP_REGIAO).
+        'regiao_preco' => env('MCP_REGIAO_PRECO', env('ERP_REGIAO', '1')),
     ],
 
     /*

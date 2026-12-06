@@ -96,9 +96,16 @@ class McpServidorTest extends TestCase
 
     public function test_token_do_painel_ve_so_os_grupos_dele_e_o_comum(): void
     {
-        $semVendas = $this->tokenDoPainel(['financeiro']);
-        $this->conectar($semVendas);
-        $this->assertSame(['calcular_periodo'], $this->nomesDasTools($semVendas));
+        $semTools = $this->tokenDoPainel(['diretoria']);  // grupo ainda sem tools (F5)
+        $this->conectar($semTools);
+        $this->assertSame(['calcular_periodo'], $this->nomesDasTools($semTools));
+
+        $financeiro = $this->tokenDoPainel(['financeiro']);
+        $this->conectar($financeiro);
+        $nomes = $this->nomesDasTools($financeiro);
+        $this->assertContains('titulos_buscar', $nomes);
+        $this->assertNotContains('vendedores_listar', $nomes);
+        $this->assertNotContains('estoque_produto', $nomes);
 
         $comVendas = $this->tokenDoPainel(['vendas']);
         $this->conectar($comVendas);
