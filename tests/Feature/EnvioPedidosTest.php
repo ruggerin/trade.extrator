@@ -71,11 +71,12 @@ class EnvioPedidosTest extends TestCase
         });
     }
 
-    private function envio(): EnvioPedidos
+    /** @param  list<int>  $importadoOk */
+    private function envio(array $importadoOk = [PedidosWinthor::LIBERADO]): EnvioPedidos
     {
         return new EnvioPedidos(
             new ClienteHorus('https://horus.teste/api/integracao/v1', 't', 10, [1], fn () => null),
-            new PedidosWinthor('sqlite', '1', 'America/Manaus'),
+            new PedidosWinthor('sqlite', '1', 'America/Manaus', $importadoOk),
             new Estado($this->pasta),
         );
     }
@@ -204,5 +205,38 @@ class EnvioPedidosTest extends TestCase
 
         config(['extrator.pedidos_venda.gravar' => false]);
         $this->artisan('horus:enviar-pedidos')->expectsOutputToContain('desligado')->assertSuccessful();
+    }
+    /** Chamado #40: na Boa Mesa o Winthor deixa IMPORTADO = 2 com NUMPED e nunca grava 4. */
+    public function test_boa_mesa_importado_2_com_numped_vira_importado(): void
+    {
+        $winthor = new PedidosWinthor('sqlite', '1', 'America/Manaus');
+        foreach ([1 => ['2', '900'], 2 => ['2', null], 3 => ['4', '901']] as $numero => [$importado, $numped]) {
+            $winthor->gravar($winthor->linhas($this->pedido(['numero' => $numero])));
+            DB::table('PCPEDCFV')->where('NUMPEDRCA', $numero)->update(['IMPORTADO' => $importado, 'NUMPED' => $numped]);
+        }
+        $this->fila['RECEBIDO'] = array_map(fn ($n) => $this->pedido(['numero' => $n]), [1, 2, 3]);
+
+        // Padrão (Via Certa): 2 é "processando", mesmo com NUMPED; só o 4 volta.
+        $this->envio()->acompanhar();
+        $this->assertSame([['uuid' => 'u-3', 'situacao' => 'IMPORTADO', 'numero_pedido_erp' => '901']], $this->retornos);
+
+        // Boa Mesa (ERP_FILA_IMPORTADO_OK=2,4): 2 com NUMPED volta com o número; sem NUMPED, nada.
+        $this->retornos = [];
+        $this->envio(PedidosWinthor::listaDeSituacoes('2,4'))->acompanhar();
+        $this->assertSame([
+            ['uuid' => 'u-1', 'situacao' => 'IMPORTADO', 'numero_pedido_erp' => '900'],
+            ['uuid' => 'u-3', 'situacao' => 'IMPORTADO', 'numero_pedido_erp' => '901'],
+        ], $this->retornos);
+    }
+
+    public function test_lista_de_situacoes_importadas_do_env(): void
+    {
+        $this->assertSame([2, 4], PedidosWinthor::listaDeSituacoes('2,4'));
+        $this->assertSame([2, 4], PedidosWinthor::listaDeSituacoes(' 2 , 4 ,2'));
+        $this->assertSame([4], PedidosWinthor::listaDeSituacoes(''));
+        $this->assertSame([4], PedidosWinthor::listaDeSituacoes(null));
+        // Pendente, rejeitado e excluído nunca contam como importado.
+        $this->assertSame([2], PedidosWinthor::listaDeSituacoes('1,2,3,9'));
+        $this->assertSame([4], PedidosWinthor::listaDeSituacoes('3,9'));
     }
 }

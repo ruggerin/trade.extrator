@@ -356,6 +356,10 @@ com a mensagem. Depois o comando confere a fila: liberado vira `IMPORTADO` com o
 no Winthor, rejeitado vira `ERRO` com o motivo (`OBSERVACAO_PC`), excluído vira `CANCELADO_NO_ERP`, e
 a posição da `PCPEDC` vai ao Horus quando muda.
 
+- "Liberado" depende da base: o pedido conta como importado quando o `IMPORTADO` está em
+  `ERP_FILA_IMPORTADO_OK` **e** o `NUMPED` está preenchido. Padrão `4` (Via Certa). Na Boa Mesa o
+  Winthor deixa `2` com `NUMPED` e nunca grava `4`: use `ERP_FILA_IMPORTADO_OK=2,4`. Sem isso o
+  pedido entra no Winthor e fica parado em `RECEBIDO` no Horus (chamado #40).
 - O número do pedido no Winthor (`NUMPEDRCA`) é o `numero` do pedido no Horus, igual no reenvio:
   pedido que já está na fila não é gravado de novo. O rejeitado é trocado pelo corrigido.
 - Precisa de um usuário Oracle com `INSERT` na `PCPEDCFV`/`PCPEDIFV` (`ERP_CONEXAO_PEDIDOS` se for

@@ -32,10 +32,16 @@ class PedidosWinthor
 
     public const EXCLUIDO = 9;
 
+    /**
+     * @param  list<int>  $importadoOk  IMPORTADO que, com NUMPED preenchido, quer dizer "virou pedido
+     *                                  no Winthor". Na Via Certa é 4 (liberado); na Boa Mesa a rotina
+     *                                  deixa 2 com NUMPED e nunca grava 4 (chamado #40).
+     */
     public function __construct(
         private readonly string $conexao,
         private readonly string $filialPadrao,
         private readonly string $fuso,
+        private readonly array $importadoOk = [self::LIBERADO],
     ) {}
 
     public static function daConfiguracao(): self
@@ -44,7 +50,34 @@ class PedidosWinthor
             (string) config('extrator.pedidos_venda.conexao'),
             (string) config('extrator.erp.filial'),
             (string) config('app.timezone'),
+            self::listaDeSituacoes(config('extrator.pedidos_venda.importado_ok')),
         );
+    }
+
+    /**
+     * "2,4" (do .env) ou [2, 4] → [2, 4]. Vazio = só o liberado (4), o comportamento de antes.
+     * Rejeitado e excluído nunca entram: têm retorno próprio.
+     *
+     * @return list<int>
+     */
+    public static function listaDeSituacoes(mixed $valor): array
+    {
+        $itens = is_array($valor) ? $valor : explode(',', (string) $valor);
+        $lista = array_values(array_unique(array_map('intval', array_filter(array_map('trim', array_map('strval', $itens)), 'is_numeric'))));
+        $lista = array_values(array_diff($lista, [self::REJEITADO, self::EXCLUIDO, self::PENDENTE]));
+
+        return $lista ?: [self::LIBERADO];
+    }
+
+    /**
+     * O pedido virou pedido no Winthor: situação configurada como importada e NUMPED preenchido.
+     * Sem NUMPED ainda está processando, qualquer que seja o IMPORTADO.
+     *
+     * @param  array{importado: int, numped: ?string}  $situacao
+     */
+    public function importado(array $situacao): bool
+    {
+        return filled($situacao['numped'] ?? null) && in_array((int) $situacao['importado'], $this->importadoOk, true);
     }
 
     /**

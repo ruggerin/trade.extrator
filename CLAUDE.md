@@ -122,12 +122,15 @@ C:/php/php.exe -c C:/php/php.ini -d extension=oci8_19 artisan horus:estrutura PC
   - 3 = rejeitado (o motivo fica em `OBSERVACAO_PC`);
   - 4 = liberado (preenche `NUMPED`);
   - 9 = excluído.
+  - **Na Boa Mesa**, o importado fica com 2 e `NUMPED` preenchido; 4 não é usado (leitura de
+    06/12/2026: 708 pedidos com 2 + `NUMPED`, nenhum 4). Por isso "importado" é configurável
+    (`ERP_FILA_IMPORTADO_OK`, padrão `4`; Boa Mesa `2,4`) e sempre exige `NUMPED` (chamado #40).
   - `NUMPEDRCA` = `numero` do pedido no Horus. A chave é `NUMPEDRCA` + `CGCCLI`.
   - A posição do pedido vem da `PCPEDC`. As posições finais são `F` e `C`.
   - Referência de quem já grava assim na Via Certa: o ImportaFácil (`C:\Projetos\inbounddoc`,
     `apps/connectors/winthor/connector.py`), se estiver na mesma máquina.
-  - **Não confirmado na Boa Mesa:** se eles importam pedido pela mesma fila. Enquanto não houver
-    confirmação, o envio fica desligado.
+  - **Confirmado na Boa Mesa** (06/12/2026): eles importam pedido pela mesma fila (o MaxPedido grava
+    nela, `ORIGEMPED = 'F'`). O envio continua desligado até homologar.
 - **Faturamento:** `PCPEDC` / `PCPEDI` / `PCNFSAID` (rotas `pedidos` e `entregas`, incrementais).
 
 ---

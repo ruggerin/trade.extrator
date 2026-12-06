@@ -13,7 +13,7 @@ use Throwable;
  *
  * 1. enviar: pedidos AGUARDANDO vão para a fila do Winthor. Gravou (ou já estava lá) = RECEBIDO;
  *    faltou dado = ERRO com a mensagem, para quem emitiu corrigir no Horus.
- * 2. acompanhar: pedidos RECEBIDO são conferidos na fila (liberado = IMPORTADO com o NUMPED,
+ * 2. acompanhar: pedidos RECEBIDO são conferidos na fila (importado = IMPORTADO com o NUMPED,
  *    rejeitado = ERRO com o motivo, excluído = CANCELADO_NO_ERP), e os IMPORTADO recentes têm a
  *    posição da PCPEDC conferida (POSICAO quando muda).
  *
@@ -117,13 +117,17 @@ class EnvioPedidos
         return $this->winthor->situacao((int) $pedido['numero'], (string) $pedido['loja_cnpj']);
     }
 
-    /** IMPORTADO da PCPEDCFV → situação do retorno; pendente/processando = nada a dizer ainda. */
+    /**
+     * IMPORTADO da PCPEDCFV → situação do retorno. Importado = situação configurada com NUMPED
+     * (PedidosWinthor::importado, chamado #40); pendente/processando = nada a dizer ainda.
+     */
     private function retornoDaFila(string $uuid, array $situacao): ?array
     {
+        if ($this->winthor->importado($situacao)) {
+            return ['uuid' => $uuid, 'situacao' => 'IMPORTADO', 'numero_pedido_erp' => $situacao['numped']];
+        }
+
         return match ($situacao['importado']) {
-            PedidosWinthor::LIBERADO => $situacao['numped']
-                ? ['uuid' => $uuid, 'situacao' => 'IMPORTADO', 'numero_pedido_erp' => $situacao['numped']]
-                : null,
             PedidosWinthor::REJEITADO => $this->erro($uuid, $situacao['observacao'] ?? 'Rejeitado pelo Winthor, sem motivo informado.'),
             PedidosWinthor::EXCLUIDO => ['uuid' => $uuid, 'situacao' => 'CANCELADO_NO_ERP', 'mensagens' => [['tipo' => 'INFO', 'texto' => 'Excluído da fila de pedidos do Winthor.']]],
             default => null,

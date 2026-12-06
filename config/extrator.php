@@ -73,6 +73,9 @@ return [
         'conexao' => env('ERP_CONEXAO_PEDIDOS', env('ERP_CONEXAO', 'winthor')),
         // Pedidos importados há até N dias têm a posição (PCPEDC.POSICAO) conferida.
         'acompanhar_dias' => (int) env('ERP_PEDIDOS_ACOMPANHAR_DIAS', 30),
+        // PCPEDCFV.IMPORTADO que, com NUMPED, quer dizer "importado" (chamado #40). Via Certa: 4
+        // (padrão). Boa Mesa: a rotina deixa 2 com NUMPED e nunca grava 4, então "2,4".
+        'importado_ok' => env('ERP_FILA_IMPORTADO_OK', '4'),
     ],
 
     // Limite de memória do `horus:sincronizar` (chamado #35): a carga inteira não cabe nos 128 MB
