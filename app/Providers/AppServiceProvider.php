@@ -4,6 +4,7 @@ namespace App\Providers;
 
 use App\Erp\FonteErp;
 use App\Erp\Winthor\WinthorFonte;
+use App\Painel\RegistroExecucoes;
 use Illuminate\Support\ServiceProvider;
 
 class AppServiceProvider extends ServiceProvider
@@ -22,6 +23,7 @@ class AppServiceProvider extends ServiceProvider
      */
     public function boot(): void
     {
-        //
+        // Histórico das execuções para o painel (/painel): início, fim e o resumo de cada comando.
+        RegistroExecucoes::monitorar();
     }
 }

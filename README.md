@@ -151,6 +151,42 @@ Confira o que vai rodar e quando com `php artisan schedule:list`.
 | `trade` | `--grupo=equipe` todo dia 02:00; `--completa` domingo 03:00 |
 | `forca_de_vendas` | `--grupo=cadastros` todo dia 02:00 (`--completa` domingo 03:00); `--grupo=comercial` a cada 30 min; `horus:enviar-pedidos` a cada 5 min (não faz nada com `ERP_GRAVAR_PEDIDOS=false`) |
 
+### 8. Painel (opcional)
+
+Uma página para acompanhar sem abrir o log. Ela mostra:
+- cada tarefa da agenda, com a última execução (hora, duração, OK ou falhou) e a próxima;
+- as tarefas **travadas** e as **atrasadas**, com o botão **Destravar**;
+- as últimas execuções, com o resumo de cada uma;
+- a última extração por rota;
+- a quantidade de itens recusados nos últimos 7 dias.
+
+**Travada** quer dizer que um processo morreu no meio (servidor reiniciado, processo derrubado). A trava
+do agendador ficou presa e ele pula a tarefa sem avisar até ela expirar, o que pode levar até 6 horas.
+"Destravar" solta a trava, e a tarefa volta no próximo horário dela.
+
+**Atrasada** quer dizer que a tarefa não rodou no horário. Quase sempre é o `schedule:run` do passo 7
+que parou.
+
+1. No `.env`, defina uma senha: `PAINEL_SENHA=uma-senha-forte`. Sem ela, o painel não existe (a página
+   responde 404).
+2. Suba o servidor da página, que fica separado do agendador:
+   ```bash
+   php artisan serve --host=127.0.0.1 --port=8099 --no-reload
+   ```
+   Para subir junto com o Windows, num prompt como administrador:
+   ```bat
+   schtasks /Create /TN "Extrator Horus - painel" /SC ONSTART /RU SYSTEM ^
+     /TR "\"C:\php\php.exe\" \"C:\horus-extrator\artisan\" serve --host=127.0.0.1 --port=8099 --no-reload"
+   ```
+3. Abra `http://127.0.0.1:8099` no próprio servidor e entre com a senha.
+
+Com `127.0.0.1`, só o próprio servidor abre a página. Para abrir de outro computador da rede, troque por
+`--host=0.0.0.0` e libere a porta 8099 no firewall **só para a rede interna**. A página é HTTP simples:
+não exponha essa porta para a internet.
+
+O histórico fica em `storage/app/extrator/execucoes.json` (as últimas 300 execuções;
+`PAINEL_MANTER_EXECUCOES` muda o número). Ele começa a ser gravado com ou sem o painel ligado.
+
 ## Quando dá erro
 
 Log em `storage/logs/laravel.log`. Itens recusados pelo Horus em

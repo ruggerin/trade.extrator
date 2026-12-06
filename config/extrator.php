@@ -67,6 +67,16 @@ return [
     'estado' => env('EXTRATOR_ESTADO', storage_path('app/extrator')),
 
     /*
+     * Painel web (/painel): agenda, últimas execuções, travas e marcas. Desligado sem senha (a página
+     * responde 404). Ligado, sobe com `php artisan serve --host=127.0.0.1 --port=8099` (ver README).
+     * `manter` = quantas execuções o histórico guarda (execucoes.json na pasta de estado).
+     */
+    'painel' => [
+        'senha' => env('PAINEL_SENHA'),
+        'manter' => (int) env('PAINEL_MANTER_EXECUCOES', 300),
+    ],
+
+    /*
      * Rotas, na ordem de uma carga (uma aponta para a outra pelo código). `lote` = itens por
      * chamada (limite da API). `incremental` = a consulta aceita a marca da última extração
      * (`:desde`). Sem isso, a consulta lê tudo e `chave` (campos que identificam o item) liga a

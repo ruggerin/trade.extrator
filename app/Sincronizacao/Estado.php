@@ -35,6 +35,41 @@ class Estado
     }
 
     /**
+     * Marca de todas as rotas (painel): rota => última extração bem-sucedida.
+     *
+     * @return array<string, CarbonInterface>
+     */
+    public function marcas(): array
+    {
+        return array_map(fn ($quando) => Carbon::parse($quando), $this->ler('marcas.json'));
+    }
+
+    /**
+     * Quantos itens cada rota teve recusados por dia, nos últimos `$dias` dias (painel). Só a
+     * contagem: o conteúdo tem dado de cliente e fica no arquivo, para quem corrige no ERP.
+     *
+     * @return array<string, array<string, int>> dia (Y-m-d) => rota => quantidade, mais recente primeiro
+     */
+    public function contagemRecusados(int $dias, ?CarbonInterface $hoje = null): array
+    {
+        $hoje ??= Carbon::now();
+        $contagem = [];
+        for ($i = 0; $i < $dias; $i++) {
+            $dia = $hoje->copy()->subDays($i)->format('Y-m-d');
+            $caminho = $this->caminho('recusados-'.$dia.'.jsonl');
+            if (! is_file($caminho)) {
+                continue;
+            }
+            foreach (file($caminho, FILE_IGNORE_NEW_LINES | FILE_SKIP_EMPTY_LINES) ?: [] as $linha) {
+                $rota = (string) (json_decode($linha, true)['rota'] ?? '?');
+                $contagem[$dia][$rota] = ($contagem[$dia][$rota] ?? 0) + 1;
+            }
+        }
+
+        return $contagem;
+    }
+
+    /**
      * Retrato da última leitura bem-sucedida de uma rota (App\Sincronizacao\Comparacao): chave do
      * item => assinatura.
      *
