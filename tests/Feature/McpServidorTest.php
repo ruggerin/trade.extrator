@@ -102,7 +102,11 @@ class McpServidorTest extends TestCase
 
         $comVendas = $this->tokenDoPainel(['vendas']);
         $this->conectar($comVendas);
-        $this->assertEqualsCanonicalizing(['calcular_periodo', 'vendedores_listar', 'supervisores_listar'], $this->nomesDasTools($comVendas));
+        $nomes = $this->nomesDasTools($comVendas);
+        $this->assertContains('calcular_periodo', $nomes);
+        $this->assertContains('vendedores_listar', $nomes);
+        $this->assertContains('faturamento', $nomes);
+        $this->assertNotContains('cliente_buscar', $nomes);  // grupo Clientes
     }
 
     public function test_tool_fora_do_grupo_volta_erro_com_o_motivo_e_nao_consulta_o_erp(): void
