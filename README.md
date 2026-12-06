@@ -244,9 +244,11 @@ php artisan horus:enviar-pedidos [--simular]      # pedido de venda do Horus par
   nada, e volta a comparar.
 - **Itens recusados** não derrubam o lote: vão para `storage/app/extrator/recusados-AAAA-MM-DD.jsonl`
   para alguém corrigir no ERP.
-- **Rede de clientes** (`PCREDECLIENTE`): `redes` manda as redes pelo nome (a API casa a rede da
-  loja pelo nome), sempre antes das lojas. No `trade`, `lojas-rede` manda `PUT /lojas` só com o
-  código e a rede, das lojas que já estão no Horus: o resto do cadastro não muda. Cliente que sai da
+- **Rede de clientes** (`PCREDECLIENTE`): `redes` manda as redes com o código (`CODREDE`), que é a
+  chave na API, sempre antes das lojas; as lojas apontam a rede pelo código (`codigo_externo_rede`).
+  Rede que já estava no Horus só pelo nome ganha o código na primeira carga. Precisa da API com o
+  código da rede (docs/132 do Horus). No `trade`, `lojas-rede` manda `PUT /lojas` só com o
+  código da loja e o da rede, das lojas que já estão no Horus: o resto do cadastro não muda. Cliente que sai da
   rede no Winthor continua com a rede antiga no Horus; tire pelo admin.
 - **Perfil `trade`:** cada loja vai inteira num lote, porque a API substitui a carteira de cada loja
   que recebe. Se a loja perde todos os RCAs no ERP, o Horus não é esvaziado: o vínculo antigo continua

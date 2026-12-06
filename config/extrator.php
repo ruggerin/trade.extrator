@@ -96,8 +96,10 @@ return [
         'marcas' => ['lote' => 500, 'incremental' => false, 'chave' => ['descricao'], 'sumido_inativa' => true],
         'supervisores' => ['lote' => 5000, 'incremental' => false, 'chave' => ['codigo_externo'], 'sumido_inativa' => true],
         'vendedores' => ['lote' => 5000, 'incremental' => false, 'chave' => ['codigo_externo'], 'sumido_inativa' => true],
-        // Rede de clientes (PCREDECLIENTE). A API casa a rede pelo nome, então vai antes das lojas.
-        'redes' => ['lote' => 500, 'incremental' => false, 'chave' => ['descricao'], 'sumido_inativa' => true],
+        // Rede de clientes (PCREDECLIENTE), pelo código (CODREDE); vai antes das lojas, que apontam a
+        // rede por `codigo_externo_rede`. `retrato`: a chave era o nome até 05/12/2026, então o retrato
+        // antigo (indexado pelo nome) fica de lado e a primeira execução manda todas as redes.
+        'redes' => ['lote' => 500, 'incremental' => false, 'chave' => ['codigo_externo'], 'sumido_inativa' => true, 'retrato' => 'redes-por-codigo'],
         // A loja leva a carteira (vendedores) e o plano/cobrança padrão.
         'lojas' => ['lote' => 500, 'incremental' => false, 'chave' => ['codigo_externo'], 'sumido_inativa' => true],
         'creditos' => ['lote' => 500, 'incremental' => false, 'chave' => ['codigo_externo_loja']],

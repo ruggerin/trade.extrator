@@ -13,8 +13,9 @@ use Illuminate\Support\Facades\Http;
 use Tests\TestCase;
 
 /**
- * Rede de clientes do Winthor (PCREDECLIENTE): `redes` cadastra as redes pelo nome, e `lojas-rede`
- * (empresa de trade) põe a rede nas lojas que já estão no Horus, por PUT /lojas só com código e rede.
+ * Rede de clientes do Winthor (PCREDECLIENTE): `redes` cadastra as redes pelo código (CODREDE), e
+ * `lojas-rede` (empresa de trade) põe a rede nas lojas que já estão no Horus, por PUT /lojas só com o
+ * código da loja e o da rede.
  */
 class RedeLojasTest extends TestCase
 {
@@ -78,36 +79,51 @@ class RedeLojasTest extends TestCase
     public function test_rede_da_loja_vai_para_lojas_so_com_codigo_e_rede_e_so_das_lojas_do_horus(): void
     {
         $this->erp['lojas-rede'] = [
-            ['CODIGO_EXTERNO' => '100', 'REDE' => 'NOVA ERA'],
-            ['CODIGO_EXTERNO' => '999', 'REDE' => 'NOVA ERA'],  // não está no Horus
-            ['CODIGO_EXTERNO' => '200', 'REDE' => 'TOP 10'],
+            ['CODIGO_EXTERNO' => '100', 'CODIGO_EXTERNO_REDE' => 12],  // número no Oracle: vai como texto
+            ['CODIGO_EXTERNO' => '999', 'CODIGO_EXTERNO_REDE' => 12],  // não está no Horus
+            ['CODIGO_EXTERNO' => '200', 'CODIGO_EXTERNO_REDE' => 7],
         ];
 
         $resultado = $this->sincronizador()->sincronizar('lojas-rede');
 
         $this->assertSame([[
             'rota' => 'lojas',
-            'itens' => [['codigo_externo' => '100', 'rede' => 'NOVA ERA'], ['codigo_externo' => '200', 'rede' => 'TOP 10']],
+            'itens' => [['codigo_externo' => '100', 'codigo_externo_rede' => '12'], ['codigo_externo' => '200', 'codigo_externo_rede' => '7']],
         ]], $this->lotes);
         $this->assertSame(1, $resultado->foraDoHorus);
 
         // Só a loja que trocou de rede vai de novo.
         $this->lotes = [];
-        $this->erp['lojas-rede'][2]['REDE'] = 'QUEIROZ';
+        $this->erp['lojas-rede'][2]['CODIGO_EXTERNO_REDE'] = 30;
         $this->sincronizador()->sincronizar('lojas-rede');
-        $this->assertSame([['codigo_externo' => '200', 'rede' => 'QUEIROZ']], $this->lotes[0]['itens']);
+        $this->assertSame([['codigo_externo' => '200', 'codigo_externo_rede' => '30']], $this->lotes[0]['itens']);
     }
 
-    public function test_redes_vao_pelo_nome_e_a_apagada_vai_inativa(): void
+    public function test_redes_vao_pelo_codigo_a_renomeada_vai_de_novo_e_a_apagada_vai_inativa(): void
     {
-        $this->erp['redes'] = [['DESCRICAO' => 'NOVA ERA'], ['DESCRICAO' => 'TOP 10']];
+        $this->erp['redes'] = [['CODIGO_EXTERNO' => 12, 'DESCRICAO' => 'NOVA ERA'], ['CODIGO_EXTERNO' => 7, 'DESCRICAO' => 'TOP 10']];
         $this->sincronizador()->sincronizar('redes');
-        $this->assertSame(['rota' => 'redes', 'itens' => [['descricao' => 'NOVA ERA'], ['descricao' => 'TOP 10']]], $this->lotes[0]);
+        $this->assertSame(['rota' => 'redes', 'itens' => [
+            ['codigo_externo' => '12', 'descricao' => 'NOVA ERA'],
+            ['codigo_externo' => '7', 'descricao' => 'TOP 10'],
+        ]], $this->lotes[0]);
 
         $this->lotes = [];
-        $this->erp['redes'] = [['DESCRICAO' => 'NOVA ERA']];
+        $this->erp['redes'] = [['CODIGO_EXTERNO' => 12, 'DESCRICAO' => 'NOVA ERA SUPERMERCADOS']];
         $this->sincronizador()->sincronizar('redes');
-        $this->assertSame([['descricao' => 'TOP 10', 'ativo' => false]], $this->lotes[0]['itens']);
+        $this->assertSame([['codigo_externo' => '12', 'descricao' => 'NOVA ERA SUPERMERCADOS']], $this->lotes[0]['itens']);
+        $this->assertSame([['codigo_externo' => '7', 'ativo' => false]], $this->lotes[1]['itens']);
+    }
+
+    public function test_retrato_antigo_das_redes_pelo_nome_nao_inativa_nada(): void
+    {
+        // Retrato de antes do código (chave = nome): fica de lado, nada parece sumido.
+        (new Estado($this->pastaEstado))->gravarRetrato('redes', ['NOVA ERA' => 'x', 'TOP 10' => 'y']);
+        $this->erp['redes'] = [['CODIGO_EXTERNO' => 12, 'DESCRICAO' => 'NOVA ERA']];
+
+        $this->sincronizador()->sincronizar('redes');
+
+        $this->assertSame([['rota' => 'redes', 'itens' => [['codigo_externo' => '12', 'descricao' => 'NOVA ERA']]]], $this->lotes);
     }
 
     public function test_rede_vai_antes_da_loja_nos_dois_perfis(): void

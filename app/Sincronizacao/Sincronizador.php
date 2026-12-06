@@ -84,7 +84,10 @@ class Sincronizador
 
     private function comparada(string $rota, array $config, int $lote, bool $completa, bool $simular, bool $inativarSumidos): ResultadoEnvio
     {
-        $comparacao = new Comparacao((array) $config['chave'], $this->estado->retrato($rota));
+        // `retrato` troca o arquivo do retrato quando a chave da rota muda: o antigo, indexado pela
+        // chave velha, faria tudo parecer sumido.
+        $nomeRetrato = $config['retrato'] ?? $rota;
+        $comparacao = new Comparacao((array) $config['chave'], $this->estado->retrato($nomeRetrato));
         $foraDoHorus = 0;
         $itens = $this->fonte->ler($rota, null);
         if ($config['so_lojas_do_horus'] ?? false) {
@@ -112,7 +115,7 @@ class Sincronizador
 
         if (! $simular) {
             // Sem `sumido_inativa` o sumido só sai do retrato (se voltar, vai como novo).
-            $this->estado->gravarRetrato($rota, $comparacao->retratoNovo($recusados, $inativou || ! ($config['sumido_inativa'] ?? false)));
+            $this->estado->gravarRetrato($nomeRetrato, $comparacao->retratoNovo($recusados, $inativou || ! ($config['sumido_inativa'] ?? false)));
         }
 
         return $resultado;

@@ -41,7 +41,7 @@ final class Mapeador
     private const DATAS_HORA = ['data_entrega', 'atualizado_em', 'bloqueado_em'];
 
     /** Textos que o ERP grava com zeros/brancos mas são códigos: nunca viram número. */
-    private const CODIGOS = ['codigo_externo', 'codigo_barras', 'codigo_externo_produto', 'codigo_externo_loja', 'codigo_externo_vendedor', 'codigo_supervisor', 'numero_pedido', 'numero_nf', 'cep', 'cnpj',
+    private const CODIGOS = ['codigo_externo', 'codigo_barras', 'codigo_externo_produto', 'codigo_externo_loja', 'codigo_externo_vendedor', 'codigo_externo_rede', 'codigo_supervisor', 'numero_pedido', 'numero_nf', 'cep', 'cnpj',
         'filial', 'regiao', 'plano_pagamento', 'cobranca', 'documento', 'parcela',
     ];
 
