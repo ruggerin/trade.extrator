@@ -139,7 +139,7 @@ return [
         // `so_lojas_do_horus`: empresa de trade (docs/125), que não recebe os clientes do ERP; manda só
         // o pedido e a entrega das lojas que já estão no Horus.
         'pedidos' => ['lote' => 100, 'incremental' => true, 'so_lojas_do_horus' => (bool) env('ERP_SO_LOJAS_DO_HORUS', env('EXTRATOR_PERFIL') === 'trade')],
-        'entregas' => ['lote' => 500, 'incremental' => true, 'so_lojas_do_horus' => (bool) env('ERP_SO_LOJAS_DO_HORUS', env('EXTRATOR_PERFIL') === 'trade')],
+        'entregas' => ['lote' => 500, 'incremental' => true, 'so_interno' => ['codigo_externo_loja'], 'so_lojas_do_horus' => (bool) env('ERP_SO_LOJAS_DO_HORUS', env('EXTRATOR_PERFIL') === 'trade')],
         // Carteira loja × RCA para a empresa de trade (docs/129 F1): sem mexer no cadastro da loja,
         // só das lojas do Horus. Lê uma linha por loja (com a lista de RCAs) e manda um par por RCA,
         // nunca partindo a loja entre dois lotes: a API substitui a carteira de cada loja do lote.

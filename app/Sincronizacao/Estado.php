@@ -60,10 +60,20 @@ class Estado
             if (! is_file($caminho)) {
                 continue;
             }
-            foreach (file($caminho, FILE_IGNORE_NEW_LINES | FILE_SKIP_EMPTY_LINES) ?: [] as $linha) {
+            // Linha a linha: o arquivo do dia pode ter centenas de MB (uma rota inteira recusada) e
+            // file() estourava a memória do painel.
+            $arquivo = fopen($caminho, 'r');
+            if ($arquivo === false) {
+                continue;
+            }
+            while (($linha = fgets($arquivo)) !== false) {
+                if (trim($linha) === '') {
+                    continue;
+                }
                 $rota = (string) (json_decode($linha, true)['rota'] ?? '?');
                 $contagem[$dia][$rota] = ($contagem[$dia][$rota] ?? 0) + 1;
             }
+            fclose($arquivo);
         }
 
         return $contagem;

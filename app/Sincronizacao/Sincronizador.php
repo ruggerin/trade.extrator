@@ -72,6 +72,9 @@ class Sincronizador
             if ($config['so_lojas_do_horus'] ?? false) {
                 $itens = $this->soLojasDoHorus($itens, $foraDoHorus, $config['campo_loja'] ?? 'codigo_externo_loja');
             }
+            if ($config['so_interno'] ?? []) {
+                $itens = $this->semCamposInternos($itens, (array) $config['so_interno']);
+            }
             $resultado = $this->horus->enviar($config['endpoint'] ?? $rota, $itens, $lote, $simular, aoRecusar: $this->registrador($rota, $inicio, $simular));
             $resultado->foraDoHorus = $foraDoHorus;
         } else {
@@ -199,6 +202,21 @@ class Sincronizador
             } else {
                 $fora++;
             }
+        }
+    }
+
+    /**
+     * Tira os campos que a consulta traz só para uso do extrator (ex.: `codigo_externo_loja` das
+     * entregas, usado no filtro `so_lojas_do_horus`). A API recusa campo desconhecido.
+     *
+     * @param  iterable<array<string, mixed>>  $itens
+     * @param  list<string>  $campos
+     */
+    private function semCamposInternos(iterable $itens, array $campos): \Generator
+    {
+        $remover = array_flip($campos);
+        foreach ($itens as $item) {
+            yield array_diff_key($item, $remover);
         }
     }
 
