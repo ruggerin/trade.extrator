@@ -3,6 +3,8 @@
 namespace Tests\Feature;
 
 use App\Mcp\Estoque\EstoqueTools;
+use App\Mcp\Financeiro\FluxoCaixaTools;
+use App\Mcp\Financeiro\PagarTools;
 use App\Mcp\Financeiro\ReceberTools;
 use App\Services\Mcp\CatalogoMcp;
 use App\Services\Mcp\ConsultaWinthor;
@@ -12,7 +14,7 @@ use Tests\Support\FonteFalsaWinthor;
 use Tests\TestCase;
 
 /**
- * Tools de financeiro e estoque (docs/133 F4) com a fonte falsa no lugar do Oracle: argumentos,
+ * Tools de financeiro (receber, pagar, fluxo de caixa) e estoque (docs/133 F4 e F5.1) com a fonte falsa no lugar do Oracle: argumentos,
  * forma da resposta, cache dos resumos e se todo :bind do SQL real recebe valor.
  */
 class McpToolsFinanceiroEstoqueTest extends TestCase
@@ -50,7 +52,7 @@ class McpToolsFinanceiroEstoqueTest extends TestCase
     public function test_tools_estao_nos_grupos_certos(): void
     {
         $catalogo = app(CatalogoMcp::class);
-        foreach (['titulos_buscar', 'titulos_em_aberto_cliente', 'titulos_a_vencer', 'receber_resumo'] as $t) {
+        foreach (['titulos_buscar', 'titulos_em_aberto_cliente', 'titulos_a_vencer', 'receber_resumo', 'pagar_resumo', 'pagar_lancamentos', 'fluxo_caixa'] as $t) {
             $this->assertSame('financeiro', $catalogo->grupoDe($t), $t);
         }
         foreach (['estoque_produto', 'estoque_resumo'] as $t) {
@@ -164,6 +166,76 @@ class McpToolsFinanceiroEstoqueTest extends TestCase
         $this->assertSame(['agrupar_por' => 'vendedor', 'codfilial' => '1'], $this->chamada('receber_resumo'));
         $this->assertSame(2000.0, $r['total']['total']);
         $this->assertSame(['374', '375'], array_column($r['grupos'], 'codigo'));
+    }
+
+    public function test_pagar_resumo_creditos_liquido_grupos_fora_e_periodo(): void
+    {
+        config(['mcp.cliente.pagar_grupos_fora' => ['103', '995']]);
+        $tools = app(PagarTools::class);
+        $this->fonte->respostas['pagar_resumo'] = [[
+            'codigo' => '100', 'nome' => 'CMV', 'lancamentos' => '8', 'a_pagar' => '5000', 'creditos' => '-200.5', 'vencido' => '1000',
+            'total_grupos' => '3', 'total_lancamentos' => '20', 'total_a_pagar' => '9000', 'total_creditos' => '-300', 'total_vencido' => '1500',
+        ]];
+
+        $r = $tools->resumo();
+        $this->assertSame(['situacao' => 'aberto', 'periodo_campo' => 'dtvenc', 'data_inicio' => null, 'data_fim' => null, 'agrupar_por' => 'grupo',
+            'codgrupo' => null, 'codfilial' => null, 'grupos_fora' => '103,995', 'limite' => 30], $this->chamada('pagar_resumo'));
+        $this->assertSame(['grupos' => 3, 'lancamentos' => 20, 'a_pagar' => 9000.0, 'creditos_estornos' => -300.0, 'liquido' => 8700.0, 'vencido' => 1500.0], $r['total']);
+        $this->assertSame(4799.5, $r['grupos'][0]['liquido']);
+        $this->assertArrayHasKey('gerado_em', $r);
+
+        $this->fonte->chamadas = [];
+        $tools->resumo('mes', 'pago', '2026-11-01', '2026-11-30');
+        $this->assertSame('dtpagto', $this->chamada('pagar_resumo')['periodo_campo']);
+
+        foreach ([fn () => $tools->resumo(situacao: 'pago'), fn () => $tools->resumo('semana'), fn () => $tools->resumo('cliente')] as $chamada) {
+            try {
+                $chamada();
+                $this->fail('Devia recusar.');
+            } catch (InvalidArgumentException) {
+                $this->addToAssertionCount(1);
+            }
+        }
+    }
+
+    public function test_pagar_lancamentos_filtros_e_lancamento(): void
+    {
+        $this->fonte->respostas['pagar_lancamentos'] = [[
+            'recnum' => '555', 'codfilial' => '1', 'codconta' => '2010', 'conta' => 'ENERGIA', 'codgrupo' => '300', 'grupo' => 'DESPESAS',
+            'tipoparceiro' => 'F', 'codfornec' => '88', 'parceiro' => 'CIA ENERGIA ', 'historico' => 'CONTA NOV', 'numnota' => '123', 'duplic' => '1',
+            'dtemissao' => '2026-11-05', 'dtvenc' => '2026-12-10', 'dtpagto' => null, 'dtcompetencia' => '2026-11-01', 'valor' => '890.1',
+            'valor_pago' => null, 'codbanco' => null, 'banco' => null, 'dias_atraso' => '0',
+            'total_linhas' => '1', 'total_debitos' => '890.1', 'total_creditos' => '0',
+        ]];
+
+        $r = app(PagarTools::class)->lancamentos(tipo: 'todos', fornecedor: 'energia', codconta: 2010);
+        $c = $this->chamada('pagar_lancamentos');
+        $this->assertSame(['todos', '%ENERGIA%', 2010, null, 'aberto'], [$c['tipo'], $c['fornecedor'], $c['codconta'], $c['grupos_fora'], $c['situacao']]);
+        $this->assertSame(['lancamentos' => 1, 'debitos' => 890.1, 'creditos_estornos' => 0.0, 'liquido' => 890.1], $r['totais']);
+        $this->assertSame(['CIA ENERGIA', '2026-12-10', null, 890.1], [$r['lancamentos'][0]['parceiro'], $r['lancamentos'][0]['vencimento'], $r['lancamentos'][0]['pagamento'], $r['lancamentos'][0]['valor']]);
+    }
+
+    public function test_fluxo_caixa_saldo_acumulado_e_bancos(): void
+    {
+        $this->fonte->respostas['fluxo_caixa'] = [
+            ['periodo' => '2026-11-02 00:00:00', 'recebido' => '1000', 'recebido_sem_banco' => '100', 'a_receber' => '0', 'pago' => '700', 'a_pagar' => '0'],
+            ['periodo' => '2026-11-09 00:00:00', 'recebido' => '0', 'recebido_sem_banco' => '0', 'a_receber' => '500', 'pago' => '0', 'a_pagar' => '900'],
+        ];
+        $this->fonte->respostas['fluxo_caixa_bancos'] = [
+            ['codbanco' => '1', 'banco' => 'BRADESCO', 'recebido' => '900', 'pago' => '700'],
+            ['codbanco' => null, 'banco' => null, 'recebido' => '100', 'pago' => '0'],
+        ];
+
+        $r = app(FluxoCaixaTools::class)->fluxo('2026-11-01', '2026-11-15');
+        $this->assertSame(['data_inicio' => '2026-11-01', 'data_fim' => '2026-11-15', 'agrupar_por' => 'semana', 'codfilial' => null, 'grupos_fora' => null], $this->chamada('fluxo_caixa'));
+        $this->assertSame([300.0, -100.0], array_column($r['periodos'], 'saldo_acumulado'));
+        $this->assertSame('2026-11-09', $r['periodos'][1]['inicio']);
+        $this->assertSame(['recebido' => 1000.0, 'recebido_sem_banco' => 100.0, 'a_receber' => 500.0, 'pago' => 700.0, 'a_pagar' => 900.0,
+            'entradas' => 1500.0, 'saidas' => 1600.0, 'saldo' => -100.0], $r['total']);
+        $this->assertSame('SEM BANCO', $r['por_banco'][1]['banco']);
+
+        $this->expectException(InvalidArgumentException::class);
+        app(FluxoCaixaTools::class)->fluxo('2026-01-01', '2027-06-30');
     }
 
     public function test_estoque_produto_busca_filiais_padrao_e_regiao(): void

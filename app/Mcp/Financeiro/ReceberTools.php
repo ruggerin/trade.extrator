@@ -3,8 +3,8 @@
 namespace App\Mcp\Financeiro;
 
 use App\Services\Mcp\Argumentos as A;
+use App\Services\Mcp\CacheMcp;
 use App\Services\Mcp\ConsultaWinthor;
-use Illuminate\Support\Facades\Cache;
 use InvalidArgumentException;
 use PhpMcp\Server\Attributes\McpTool;
 use PhpMcp\Server\Attributes\Schema;
@@ -15,8 +15,6 @@ use PhpMcp\Server\Attributes\Schema;
  */
 class ReceberTools
 {
-    private const CACHE_MINUTOS = 10;
-
     /** titulos_em_aberto_cliente lê de uma vez; acima disso, avisa e manda usar titulos_buscar. */
     private const MAXIMO_DO_CLIENTE = 500;
 
@@ -121,7 +119,7 @@ class ReceberTools
             'codcob' => filled($codcob) ? mb_strtoupper(trim($codcob)) : null,
         ];
 
-        return $this->guardado('titulos_a_vencer', $parametros, function () use ($parametros) {
+        return CacheMcp::guardado('titulos_a_vencer', $parametros, function () use ($parametros) {
             $porDia = $porCobranca = [];
             foreach ($this->winthor->linhas('titulos_a_vencer', $parametros) as $l) {
                 $dia = A::dia($l['dtvenc']);
@@ -171,7 +169,7 @@ class ReceberTools
             'codfilial' => A::texto($codfilial),
         ];
 
-        return $this->guardado('receber_resumo', $parametros, function () use ($parametros) {
+        return CacheMcp::guardado('receber_resumo', $parametros, function () use ($parametros) {
             $faixas = ['a_vencer', 'ate_30', 'de_31_a_60', 'de_61_a_90', 'acima_de_90'];
             $grupos = array_map(function ($l) use ($faixas) {
                 $grupo = ['codigo' => A::texto($l['codigo']), 'nome' => A::texto($l['nome']), 'titulos' => (int) $l['titulos'], 'total' => A::valor($l['total'])];
@@ -231,12 +229,5 @@ class ReceberTools
             'dias_atraso' => (int) $l['dias_atraso'],
             'linha_digitavel' => A::texto($l['linha_digitavel']),
         ];
-    }
-
-    /** Cache de 10 minutos por tool + argumentos; gerado_em diz de quando é o número. */
-    private function guardado(string $tool, array $parametros, \Closure $calcular): array
-    {
-        return Cache::remember('mcp:'.$tool.':'.md5(json_encode($parametros)), now()->addMinutes(self::CACHE_MINUTOS),
-            fn () => ['gerado_em' => now()->format('Y-m-d H:i:s')] + $calcular());
     }
 }

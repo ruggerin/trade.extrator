@@ -15,9 +15,7 @@ final class GruposMcp
         'vendas' => 'Vendas',
         'financeiro' => 'Financeiro',
         'estoque' => 'Estoque',
-        'diretoria' => 'Diretoria',
         'compras' => 'Compras',
-        'industria' => 'Indústria',
         self::COMUM => 'Comum',
     ];
 

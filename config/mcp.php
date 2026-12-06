@@ -25,6 +25,9 @@ return [
         'estoque_filiais' => array_values(array_filter(array_map('trim', explode(',', (string) env('MCP_ESTOQUE_FILIAIS', ''))), 'strlen')),
         // Região de preço (PCTABPR.NUMREGIAO) do valor a preço de venda no estoque. Padrão: a mesma da carga (ERP_REGIAO).
         'regiao_preco' => env('MCP_REGIAO_PRECO', env('ERP_REGIAO', '1')),
+        // Grupos de conta (PCCONTA.GRUPOCONTA) fora do contas a pagar e do fluxo de caixa: os de controle
+        // (ex.: 103,995,996,997). Vazio = nenhum.
+        'pagar_grupos_fora' => array_values(array_filter(array_map('trim', explode(',', (string) env('MCP_PAGAR_GRUPOS_FORA', ''))), 'strlen')),
     ],
 
     /*
