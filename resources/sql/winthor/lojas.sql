@@ -36,9 +36,12 @@ SELECT C.CODCLI       AS CODIGO_EXTERNO,
        C.IEENT          AS INSCRICAO_ESTADUAL,
        C.COMPLEMENTOENT AS COMPLEMENTO,
        C.PONTOREFER     AS PONTO_REFERENCIA,
-       -- Só o primeiro e-mail (chamado #35): o Winthor aceita vários separados por ";" ou ",", e a
-       -- API recusa o campo com mais de um.
-       TRIM(REGEXP_SUBSTR(C.EMAILNFE, '[^;,]+', 1, 1)) AS EMAIL_NFE,
+       -- Chamado #35: EMAILNFE é digitado livre no Winthor: vários e-mails (separados por ; , espaço ou quebra de
+       -- linha) e lixo ("nao tem", "S", "@"). Vai o primeiro e-mail; sem formato de e-mail, vai vazio
+       -- (a API recusaria a loja inteira por causa deste campo).
+       CASE WHEN REGEXP_LIKE(REGEXP_SUBSTR(C.EMAILNFE, '[^;,[:space:]]+', 1, 1),
+                             '^[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,}$')
+            THEN REGEXP_SUBSTR(C.EMAILNFE, '[^;,[:space:]]+', 1, 1) END AS EMAIL_NFE,
        C.DTCADASTRO     AS CLIENTE_DESDE,
        C.DTULTCOMP      AS ULTIMA_COMPRA_EM,
        TRIM(C.OBS || ' ' || C.OBS2 || ' ' || C.OBS3) AS OBSERVACAO_COMERCIAL,
