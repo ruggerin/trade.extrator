@@ -9,6 +9,7 @@ use App\Mcp\Vendas\RotaTools;
 use App\Services\Mcp\CatalogoMcp;
 use App\Services\Mcp\ConsultaWinthor;
 use InvalidArgumentException;
+use Tests\Support\FonteFalsaWinthor;
 use Tests\TestCase;
 
 /**
@@ -237,30 +238,5 @@ class McpToolsVendasTest extends TestCase
 
         $this->expectException(InvalidArgumentException::class);
         app(RotaTools::class)->rota(diasemana: 'feriado');
-    }
-}
-
-/**
- * ConsultaWinthor falsa: guarda a chamada, confere que todo :bind do SQL real recebeu um parâmetro e
- * devolve a resposta preparada no teste.
- */
-class FonteFalsaWinthor extends ConsultaWinthor
-{
-    /** @var list<array{0: string, 1: array}> */
-    public array $chamadas = [];
-
-    /** @var array<string, list<array>> */
-    public array $respostas = [];
-
-    public function linhas(string $consulta, array $parametros = []): array
-    {
-        preg_match_all('/(?<![:\w]):([a-z_]+)\b/', $this->sql($consulta), $m);
-        $faltando = array_diff(array_unique($m[1]), array_keys($parametros));
-        if ($faltando) {
-            throw new \LogicException("{$consulta}.sql usa :".implode(', :', $faltando).' sem valor vindo da tool.');
-        }
-        $this->chamadas[] = [$consulta, array_intersect_key($parametros, array_flip($m[1]))];
-
-        return $this->respostas[$consulta] ?? [];
     }
 }

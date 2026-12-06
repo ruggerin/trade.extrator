@@ -121,6 +121,17 @@ final class Argumentos
         return $filtros;
     }
 
+    /** Uma das opções da lista (nulo ou vazio = o padrão). @param list<string> $opcoes */
+    public static function opcao(?string $valor, array $opcoes, string $campo, string $padrao): string
+    {
+        $valor = filled($valor) ? trim($valor) : $padrao;
+        if (! in_array($valor, $opcoes, true)) {
+            throw new InvalidArgumentException("{$campo} inválido: {$valor}. Use ".implode(', ', $opcoes).'.');
+        }
+
+        return $valor;
+    }
+
     /** Texto de busca: sem acento, maiúsculo, mínimo de letras. */
     public static function termo(?string $termo, int $minimo = 3): string
     {
