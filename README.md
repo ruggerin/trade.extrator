@@ -77,7 +77,13 @@ APP_TIMEZONE=America/Manaus
 # Só no forca_de_vendas
 ERP_FILIAL=1
 ERP_REGIAO=1
+ERP_PRODUTOS_SO_FORCA_VENDAS=false  # true: só PCPRODUT.ENVIARFORCAVENDAS = 'S'; o resto vai inativo (Boa Mesa: true)
+ERP_PRODUTOS_SO_REVENDA=false       # true: só PCPRODUT.REVENDA = 'S'; o resto vai inativo (Boa Mesa: true)
+ERP_TITULOS_CHAVE_TRANSACAO=false   # true: título = NUMTRANSVENDA-PREST; ligar só com o passo "Chave dos títulos" (Boa Mesa: true)
 ERP_GRAVAR_PEDIDOS=false  # deixe false até homologar (ver "Pedido de venda do Horus para o Winthor")
+
+# Limite de memória do horus:sincronizar (só sobe; o padrão do PHP, 128M, não aguenta a carga inteira)
+EXTRATOR_MEMORIA=512M
 ```
 
 ### 5. Conferir antes de mandar qualquer coisa
@@ -259,7 +265,17 @@ php artisan horus:enviar-pedidos [--simular]      # pedido de venda do Horus par
 
 - **Lotes** no limite de cada rota, com `Idempotency-Key` por lote: repetir não grava duas vezes.
 - **429**: espera o `Retry-After`. **5xx/sem conexão**: tenta de novo em 5 s, 30 s e 2 min, com a mesma
-  chave. **401/403/422**: para a rota na hora (não adianta repetir) e mostra o motivo do Horus.
+  chave. **409** (o Horus ainda grava a tentativa anterior do mesmo lote, depois de um timeout aqui):
+  espera e repete com a mesma chave. **401/403/422**: para a rota na hora (não adianta repetir) e
+  mostra o motivo do Horus.
+- **Uma execução por rota**: se outra execução já está mandando a rota (a carga feita à mão e o
+  agendador, por exemplo), esta pula a rota com aviso e segue para as outras. A trava é um arquivo
+  `trava-<rota>.lock` na pasta de estado, solto pelo sistema quando o processo termina (mesmo
+  derrubado no meio).
+- **Memória**: o `horus:sincronizar` sobe o limite do PHP para `EXTRATOR_MEMORIA` (padrão `512M`), sem
+  depender do `php.ini` do servidor ou do contêiner. Só sobe: limite maior no `php.ini` fica. As rotas
+  grandes (títulos, rotas de visita, crédito) são lidas item a item, e os recusados de cada lote vão
+  para o log na hora (na memória fica só a contagem e uma amostra para a tela).
 - **Só o que mudou**, de dois jeitos:
   - **Incremental** (pedidos, entregas, títulos, preços): a consulta lê só o que mudou desde a
     marca. A marca só avança depois que o Horus aceitou, e é a hora do início da leitura.
@@ -278,6 +294,8 @@ php artisan horus:enviar-pedidos [--simular]      # pedido de venda do Horus par
   nada, e volta a comparar.
 - **Itens recusados** não derrubam o lote: vão para `storage/app/extrator/recusados-AAAA-MM-DD.jsonl`
   para alguém corrigir no ERP.
+- **Ramos de atividade** (`ramos-atividade`, o `RAMO` da `PCATIVI` dos ramos que algum cliente usa):
+  vão antes das lojas, porque a loja aponta o ramo pelo nome e a API recusa ramo não cadastrado.
 - **Rede de clientes** (`PCREDECLIENTE`): `redes` manda as redes com o código (`CODREDE`), que é a
   chave na API, sempre antes das lojas; as lojas apontam a rede pelo código (`codigo_externo_rede`).
   Rede que já estava no Horus só pelo nome ganha o código na primeira carga. Precisa da API com o
@@ -287,6 +305,40 @@ php artisan horus:enviar-pedidos [--simular]      # pedido de venda do Horus par
 - **Perfil `trade`:** cada loja vai inteira num lote, porque a API substitui a carteira de cada loja
   que recebe. Se a loja perde todos os RCAs no ERP, o Horus não é esvaziado: o vínculo antigo continua
   até a loja ganhar outro RCA.
+
+## Chave dos títulos (`ERP_TITULOS_CHAVE_TRANSACAO`)
+
+O código do título no Horus (`codigo_externo`) era `DUPLIC-PREST`. O número da duplicata é por filial
+e repete, e a API recusa o "repetido no lote" (chamado #35). Com `ERP_TITULOS_CHAVE_TRANSACAO=true` o
+código passa a ser `NUMTRANSVENDA-PREST`, a chave da `PCPREST`. O padrão continua o de antes.
+
+A API grava o título pelo código (upsert) e nada dá baixa num código que parou de vir. Por isso, numa
+empresa que **já recebeu títulos**, ligar a chave sem limpar antes deixa cada título aberto duas vezes
+na ficha do cliente, e o registro antigo fica aberto para sempre, mesmo depois de pago. Siga estes
+passos, nesta ordem, na hora da troca:
+
+1. Pare o agendador do extrator (Agendador de Tarefas / cron) e confira que nenhum
+   `horus:sincronizar` está rodando (o painel mostra).
+2. No banco do Horus, apague os títulos da empresa (nada referencia a tabela `titulos`; o `id` da
+   empresa está no admin):
+
+   ```sql
+   -- conferir antes: SELECT COUNT(*) FROM titulos WHERE empresa_id = <id da empresa>;
+   DELETE FROM titulos WHERE empresa_id = <id da empresa>;
+   ```
+
+3. Ligue a chave no `.env` do extrator: `ERP_TITULOS_CHAVE_TRANSACAO=true` (e
+   `php artisan config:clear`, se a configuração estiver em cache).
+4. Confira e mande os títulos:
+
+   ```bash
+   php artisan horus:sincronizar titulos --simular
+   php artisan horus:sincronizar titulos
+   ```
+
+   Todos os abertos vão a cada execução, então a carga normal já repõe a ficha do cliente. Os pagos
+   antigos (que não aparecem no app) só voltam com `--completa`, que lê a `PCPREST` inteira.
+5. Religue o agendador.
 
 ## Pedido de venda do Horus para o Winthor
 

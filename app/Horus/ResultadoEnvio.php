@@ -2,9 +2,18 @@
 
 namespace App\Horus;
 
-/** Soma dos lotes de uma rota, com os itens recusados (para o log de quem corrige no ERP). */
+/**
+ * Soma dos lotes de uma rota, com os itens recusados (para o log de quem corrige no ERP).
+ *
+ * Memória (chamado #35): carga com centenas de milhares de recusados (títulos de lojas que ainda
+ * não chegaram ao Horus) não cabia guardando cada item. Os recusados de cada lote vão para
+ * `$aoRecusar` logo que o Horus responde (o Sincronizador grava no log do dia); aqui ficam só a
+ * contagem e uma amostra dos primeiros, para o resumo da tela.
+ */
 class ResultadoEnvio
 {
+    public const AMOSTRA_RECUSADOS = 1000;
+
     public int $total = 0;
 
     public int $criados = 0;
@@ -25,10 +34,22 @@ class ResultadoEnvio
     /** `so_lojas_do_horus`: itens de clientes do ERP que não são lojas do Horus (não enviados). */
     public int $foraDoHorus = 0;
 
-    /** @var list<array{codigo: ?string, mensagem: string, item: array<string, mixed>}> */
+    public int $totalRecusados = 0;
+
+    /**
+     * Amostra: os primeiros AMOSTRA_RECUSADOS recusados. A lista inteira foi para `$aoRecusar`.
+     *
+     * @var list<array{codigo: ?string, mensagem: string, item: array<string, mixed>}>
+     */
     public array $recusados = [];
 
-    public function __construct(public readonly string $rota) {}
+    /** @var (callable(list<array{codigo: ?string, mensagem: string, item: array<string, mixed>}>): void)|null */
+    private $aoRecusar;
+
+    public function __construct(public readonly string $rota, ?callable $aoRecusar = null)
+    {
+        $this->aoRecusar = $aoRecusar;
+    }
 
     /** @param  array<string, mixed>  $resposta  @param  list<array<string, mixed>>  $lote */
     public function somar(array $resposta, array $lote): void
@@ -37,14 +58,22 @@ class ResultadoEnvio
         $this->criados += (int) ($resposta['created'] ?? 0);
         $this->atualizados += (int) ($resposta['updated'] ?? 0);
         $this->semMudanca += (int) ($resposta['unchanged'] ?? 0);
+        $recusados = [];
         foreach ($resposta['results'] ?? [] as $r) {
             if (($r['result'] ?? null) === 'error') {
-                $this->recusados[] = [
+                $recusados[] = [
                     'codigo' => $r['codigo_externo'] ?? null,
                     'mensagem' => (string) ($r['message'] ?? 'Recusado.'),
                     'item' => $lote[((int) $r['item']) - 1] ?? [],
                 ];
             }
+        }
+        if (! $recusados) {
+            return;
+        }
+        $this->guardarAmostra($recusados, count($recusados));
+        if ($this->aoRecusar) {
+            ($this->aoRecusar)($recusados);
         }
     }
 
@@ -55,14 +84,25 @@ class ResultadoEnvio
         $this->criados += $outro->criados;
         $this->atualizados += $outro->atualizados;
         $this->semMudanca += $outro->semMudanca;
-        array_push($this->recusados, ...$outro->recusados);
+        // Os recusados do outro já foram para o `$aoRecusar` dele.
+        $this->guardarAmostra($outro->recusados, $outro->totalRecusados);
+    }
+
+    /** @param  list<array{codigo: ?string, mensagem: string, item: array<string, mixed>}>  $recusados */
+    private function guardarAmostra(array $recusados, int $quantos): void
+    {
+        $this->totalRecusados += $quantos;
+        $vagas = self::AMOSTRA_RECUSADOS - count($this->recusados);
+        if ($vagas > 0) {
+            array_push($this->recusados, ...array_slice($recusados, 0, $vagas));
+        }
     }
 
     public function resumo(): string
     {
         $resumo = sprintf(
             '%s: %d enviados, %d criados, %d atualizados, %d sem mudança, %d recusados',
-            $this->rota, $this->total, $this->criados, $this->atualizados, $this->semMudanca, count($this->recusados),
+            $this->rota, $this->total, $this->criados, $this->atualizados, $this->semMudanca, $this->totalRecusados,
         );
         if ($this->iguais) {
             $resumo .= ", {$this->iguais} iguais à última vez (não enviados)";

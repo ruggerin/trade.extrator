@@ -143,10 +143,9 @@ class EnvioPedidos
     {
         if ($retornos) {
             try {
-                $resultado->retorno = $this->horus->enviar('pedidos-venda/retorno', $retornos, self::LOTE_RETORNO, $simular);
-                if (! $simular) {
-                    $this->estado->registrarRecusados('pedidos-venda/retorno', $resultado->retorno->recusados, now());
-                }
+                $quando = now();
+                $resultado->retorno = $this->horus->enviar('pedidos-venda/retorno', $retornos, self::LOTE_RETORNO, $simular,
+                    aoRecusar: $simular ? null : fn (array $recusados) => $this->estado->registrarRecusados('pedidos-venda/retorno', $recusados, $quando));
             } catch (Throwable $e) {
                 if (! $falha) {
                     throw $e;

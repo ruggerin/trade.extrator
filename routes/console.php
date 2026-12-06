@@ -5,7 +5,9 @@ use Illuminate\Support\Facades\Schedule;
 /*
  * Rotina do extrator (docs/119 §4). A `description` é o nome da tarefa no painel (/painel). Ligar no servidor do cliente com o agendador do sistema
  * chamando `php artisan schedule:run` a cada minuto (cron no Linux, Agendador de Tarefas no
- * Windows). `withoutOverlapping`: uma execução longa não encavala com a próxima.
+ * Windows). `withoutOverlapping`: uma execução longa não encavala com a próxima da mesma tarefa.
+ * Tarefas diferentes com a mesma rota (a diária e a completa, ou uma carga feita à mão) ficam na
+ * trava por rota do horus:sincronizar (chamado #35): a segunda pula a rota.
  */
 
 // Pedidos faturados, devoluções e entregas: histórico da loja, "pedido a caminho" e faturamento.

@@ -17,7 +17,12 @@ use RuntimeException;
  * Parâmetros que a consulta pode usar (só os que aparecem nela são passados):
  * - `:desde`  — data-hora da última extração bem-sucedida (carga completa = 01/01/1900);
  * - `:filial` — filial do estoque (`ERP_FILIAL`);
- * - `:regiao` — região da tabela de preço (`ERP_REGIAO`).
+ * - `:regiao` — região da tabela de preço (`ERP_REGIAO`);
+ * - `:so_forca_vendas` — 'S' quando só vale o produto marcado para a força de vendas
+ *   (`ERP_PRODUTOS_SO_FORCA_VENDAS`), senão 'N';
+ * - `:so_revenda` — 'S' quando só vale o produto de revenda (`ERP_PRODUTOS_SO_REVENDA`), senão 'N';
+ * - `:titulos_chave_transacao` — 'S' quando o código do título é NUMTRANSVENDA-PREST
+ *   (`ERP_TITULOS_CHAVE_TRANSACAO`), senão 'N' (DUPLIC-PREST).
  */
 class WinthorFonte implements FonteErp
 {
@@ -32,7 +37,13 @@ class WinthorFonte implements FonteErp
         return new self(
             (string) config('extrator.erp.sql'),
             (string) config('extrator.erp.conexao'),
-            ['filial' => (string) config('extrator.erp.filial'), 'regiao' => (string) config('extrator.erp.regiao')],
+            [
+                'filial' => (string) config('extrator.erp.filial'),
+                'regiao' => (string) config('extrator.erp.regiao'),
+                'so_forca_vendas' => config('extrator.erp.produtos.so_forca_vendas') ? 'S' : 'N',
+                'so_revenda' => config('extrator.erp.produtos.so_revenda') ? 'S' : 'N',
+                'titulos_chave_transacao' => config('extrator.erp.titulos_chave_transacao') ? 'S' : 'N',
+            ],
         );
     }
 

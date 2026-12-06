@@ -36,7 +36,9 @@ SELECT C.CODCLI       AS CODIGO_EXTERNO,
        C.IEENT          AS INSCRICAO_ESTADUAL,
        C.COMPLEMENTOENT AS COMPLEMENTO,
        C.PONTOREFER     AS PONTO_REFERENCIA,
-       C.EMAILNFE       AS EMAIL_NFE,
+       -- Só o primeiro e-mail (chamado #35): o Winthor aceita vários separados por ";" ou ",", e a
+       -- API recusa o campo com mais de um.
+       TRIM(REGEXP_SUBSTR(C.EMAILNFE, '[^;,]+', 1, 1)) AS EMAIL_NFE,
        C.DTCADASTRO     AS CLIENTE_DESDE,
        C.DTULTCOMP      AS ULTIMA_COMPRA_EM,
        TRIM(C.OBS || ' ' || C.OBS2 || ' ' || C.OBS3) AS OBSERVACAO_COMERCIAL,

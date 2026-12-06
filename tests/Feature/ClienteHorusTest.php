@@ -103,4 +103,37 @@ class ClienteHorusTest extends TestCase
         $this->cliente()->enviar('lojas', [['codigo_externo' => 'L1']], 500, simular: true);
         Http::assertSent(fn (Request $req) => str_ends_with($req->url(), '/lojas?dry_run=1'));
     }
+
+    public function test_409_do_lote_ainda_em_processamento_espera_e_repete_com_a_mesma_chave(): void
+    {
+        // Chamado #35: o timeout aqui fez repetir o lote enquanto o Horus ainda gravava a primeira
+        // tentativa; o 409 derrubava a rota. Agora espera e repete até a resposta guardada voltar.
+        Http::fake([
+            '*' => Http::sequence()
+                ->push(['title' => 'Conflito', 'detail' => 'A operação com esta Idempotency-Key ainda está sendo processada.'], 409, ['Retry-After' => '5'])
+                ->push(['title' => 'Conflito'], 409)
+                ->push($this->resposta(1)),
+        ]);
+
+        $r = $this->cliente()->enviar('titulos', [['codigo_externo' => 'T1']], 500, prefixoChave: 't');
+
+        $this->assertSame(1, $r->total);
+        $this->assertSame([5, 30], $this->esperas);
+        $chaves = [];
+        Http::assertSent(function (Request $req) use (&$chaves) {
+            $chaves[] = $req->header('Idempotency-Key')[0];
+
+            return true;
+        });
+        $this->assertSame(['t-1', 't-1', 't-1'], $chaves);
+    }
+
+    public function test_409_que_nao_acaba_desiste_depois_das_tentativas(): void
+    {
+        Http::fake(['*' => Http::response(['title' => 'Conflito'], 409, ['Retry-After' => '5'])]);
+
+        $this->expectException(ErroHorus::class);
+        $this->expectExceptionMessage('409');
+        $this->cliente()->enviar('titulos', [['codigo_externo' => 'T1']], 500);
+    }
 }

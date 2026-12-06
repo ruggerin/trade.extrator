@@ -5,6 +5,7 @@ namespace App\Sincronizacao;
 use App\Erp\FonteErp;
 use App\Horus\ClienteHorus;
 use App\Horus\ResultadoEnvio;
+use Carbon\CarbonInterface;
 use InvalidArgumentException;
 
 /**
@@ -32,6 +33,9 @@ use InvalidArgumentException;
  *
  * `completa` ignora a marca e o retrato (manda tudo, e o Horus devolve `unchanged` para o que não
  * mudou). Simulação (`dry_run`) não avança a marca nem grava o retrato.
+ *
+ * Recusados (chamado #35): os de cada lote vão para o log do dia assim que o Horus responde, sem
+ * acumular a rota inteira na memória. Nas rotas comparadas fica só a chave de cada um, para o retrato.
  */
 class Sincronizador
 {
@@ -68,21 +72,40 @@ class Sincronizador
             if ($config['so_lojas_do_horus'] ?? false) {
                 $itens = $this->soLojasDoHorus($itens, $foraDoHorus, $config['campo_loja'] ?? 'codigo_externo_loja');
             }
-            $resultado = $this->horus->enviar($config['endpoint'] ?? $rota, $itens, $lote, $simular);
+            $resultado = $this->horus->enviar($config['endpoint'] ?? $rota, $itens, $lote, $simular, aoRecusar: $this->registrador($rota, $inicio, $simular));
             $resultado->foraDoHorus = $foraDoHorus;
         } else {
-            $resultado = $this->comparada($rota, $config, $lote, $completa, $simular, $inativarSumidos);
+            $resultado = $this->comparada($rota, $config, $lote, $completa, $simular, $inativarSumidos, $inicio);
         }
 
         if (! $simular) {
-            $this->estado->registrarRecusados($rota, $resultado->recusados, $inicio);
             $this->estado->avancar($rota, $inicio);
         }
 
         return $resultado;
     }
 
-    private function comparada(string $rota, array $config, int $lote, bool $completa, bool $simular, bool $inativarSumidos): ResultadoEnvio
+    /**
+     * Grava os recusados de cada lote no log do dia (nada na simulação) e, com `$chaves`, anota a
+     * chave de cada um.
+     *
+     * @param  array<string, true>|null  $chaves
+     */
+    private function registrador(string $rota, CarbonInterface $inicio, bool $simular, ?Comparacao $comparacao = null, ?array &$chaves = null): callable
+    {
+        return function (array $recusados) use ($rota, $inicio, $simular, $comparacao, &$chaves): void {
+            if (! $simular) {
+                $this->estado->registrarRecusados($rota, $recusados, $inicio);
+            }
+            if ($comparacao) {
+                foreach ($recusados as $r) {
+                    $chaves[$comparacao->chave($r['item'])] = true;
+                }
+            }
+        };
+    }
+
+    private function comparada(string $rota, array $config, int $lote, bool $completa, bool $simular, bool $inativarSumidos, CarbonInterface $inicio): ResultadoEnvio
     {
         // `retrato` troca o arquivo do retrato quando a chave da rota muda: o antigo, indexado pela
         // chave velha, faria tudo parecer sumido.
@@ -95,27 +118,30 @@ class Sincronizador
         }
         $endpoint = $config['endpoint'] ?? $rota;
         $mudaram = $comparacao->filtrar($itens, $completa);
+        $chavesRecusadas = [];
+        $aoRecusar = $this->registrador($rota, $inicio, $simular, $comparacao, $chavesRecusadas);
         $resultado = ($config['pares_vendedor_loja'] ?? false)
-            ? $this->enviarParesPorLoja($endpoint, $mudaram, $lote, $simular)
-            : $this->horus->enviar($endpoint, $mudaram, $lote, $simular);
+            ? $this->enviarParesPorLoja($endpoint, $mudaram, $lote, $simular, $aoRecusar)
+            : $this->horus->enviar($endpoint, $mudaram, $lote, $simular, aoRecusar: $aoRecusar);
         $resultado->foraDoHorus = $foraDoHorus;
         $resultado->iguais = $comparacao->semMudanca($completa);
-        $recusados = array_column($resultado->recusados, 'item');
 
         $sumidos = ($config['sumido_inativa'] ?? false) ? $comparacao->sumidos() : [];
         $inativou = false;
         if ($sumidos && ! $inativarSumidos && $this->sumicoGrande(count($sumidos), $comparacao->totalRetrato())) {
             $resultado->sumidosRetidos = count($sumidos);
         } elseif ($sumidos) {
-            $inativos = $this->horus->enviar($endpoint, array_map(fn ($c) => $comparacao->inativo($c), $sumidos), $lote, $simular);
+            // Inativação recusada só vai para o log: o sumido sai do retrato do mesmo jeito.
+            $inativos = $this->horus->enviar($endpoint, array_map(fn ($c) => $comparacao->inativo($c), $sumidos), $lote, $simular,
+                aoRecusar: $this->registrador($rota, $inicio, $simular));
             $resultado->juntar($inativos);
-            $resultado->inativados = count($sumidos) - count($inativos->recusados);
+            $resultado->inativados = count($sumidos) - $inativos->totalRecusados;
             $inativou = true;
         }
 
         if (! $simular) {
             // Sem `sumido_inativa` o sumido só sai do retrato (se voltar, vai como novo).
-            $this->estado->gravarRetrato($nomeRetrato, $comparacao->retratoNovo($recusados, $inativou || ! ($config['sumido_inativa'] ?? false)));
+            $this->estado->gravarRetrato($nomeRetrato, $comparacao->retratoNovo(array_keys($chavesRecusadas), $inativou || ! ($config['sumido_inativa'] ?? false)));
         }
 
         return $resultado;
@@ -130,13 +156,13 @@ class Sincronizador
      *
      * @param  iterable<array<string, mixed>>  $lojas
      */
-    private function enviarParesPorLoja(string $rota, iterable $lojas, int $lote, bool $simular): ResultadoEnvio
+    private function enviarParesPorLoja(string $rota, iterable $lojas, int $lote, bool $simular, callable $aoRecusar): ResultadoEnvio
     {
         $resultado = new ResultadoEnvio($rota);
         $pares = [];
-        $despachar = function () use (&$pares, $rota, $simular, $resultado): void {
+        $despachar = function () use (&$pares, $rota, $simular, $resultado, $aoRecusar): void {
             if ($pares) {
-                $resultado->juntar($this->horus->enviar($rota, $pares, count($pares), $simular));
+                $resultado->juntar($this->horus->enviar($rota, $pares, count($pares), $simular, aoRecusar: $aoRecusar));
                 $pares = [];
             }
         };

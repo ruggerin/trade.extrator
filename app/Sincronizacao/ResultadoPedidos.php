@@ -31,7 +31,7 @@ class ResultadoPedidos
             $partes[] = "{$this->incompletos} incompletos";
         }
         $partes[] = $this->retorno
-            ? "{$this->retorno->total} retornos ao Horus, ".count($this->retorno->recusados).' recusados'
+            ? "{$this->retorno->total} retornos ao Horus, ".$this->retorno->totalRecusados.' recusados'
             : 'nenhum retorno';
 
         return implode(', ', $partes);

@@ -29,6 +29,18 @@ return [
         // (a de produtos usa a região no `preco_tabela` de reserva).
         'filial' => env('ERP_FILIAL', '1'),
         'regiao' => env('ERP_REGIAO', '1'),
+        // Filtros do cadastro de produtos (chamado #33), no ATIVO da consulta: o produto que deixa de
+        // valer é inativado no Horus. Desligados = comportamento de antes (só DTEXCLUSAO e OBS2 = 'FL').
+        // - `so_forca_vendas`: só PCPRODUT.ENVIARFORCAVENDAS = 'S' (marcado para a força de vendas);
+        // - `so_revenda`: só PCPRODUT.REVENDA = 'S' (tira material de consumo, imobilizado...).
+        'produtos' => [
+            'so_forca_vendas' => (bool) env('ERP_PRODUTOS_SO_FORCA_VENDAS', false),
+            'so_revenda' => (bool) env('ERP_PRODUTOS_SO_REVENDA', false),
+        ],
+        // Chave dos títulos (chamado #35): ligado, CODIGO_EXTERNO = NUMTRANSVENDA-PREST (a chave da
+        // PCPREST); desligado (padrão, o de antes), DUPLIC-PREST, que repete entre filiais. Antes de
+        // ligar numa empresa que já tem títulos no Horus, apagar os dela (README, "Chave dos títulos").
+        'titulos_chave_transacao' => (bool) env('ERP_TITULOS_CHAVE_TRANSACAO', false),
     ],
 
     /*
@@ -62,6 +74,10 @@ return [
         // Pedidos importados há até N dias têm a posição (PCPEDC.POSICAO) conferida.
         'acompanhar_dias' => (int) env('ERP_PEDIDOS_ACOMPANHAR_DIAS', 30),
     ],
+
+    // Limite de memória do `horus:sincronizar` (chamado #35): a carga inteira não cabe nos 128 MB
+    // padrão do PHP. Só sobe (php.ini com mais, ou -1, fica como está); vazio = não mexe.
+    'memoria' => env('EXTRATOR_MEMORIA', '512M'),
 
     // Onde ficam a marca da última extração de cada rota e o log de itens recusados.
     'estado' => env('EXTRATOR_ESTADO', storage_path('app/extrator')),
@@ -100,6 +116,9 @@ return [
         // rede por `codigo_externo_rede`. `retrato`: a chave era o nome até 05/12/2026, então o retrato
         // antigo (indexado pelo nome) fica de lado e a primeira execução manda todas as redes.
         'redes' => ['lote' => 500, 'incremental' => false, 'chave' => ['codigo_externo'], 'sumido_inativa' => true, 'retrato' => 'redes-por-codigo'],
+        // Ramos de atividade (PCATIVI.RAMO, chamado #35), antes das lojas: a loja aponta o ramo pelo
+        // nome (`ramo_atividade`) e a API recusa ramo que não está cadastrado no Horus.
+        'ramos-atividade' => ['lote' => 500, 'incremental' => false, 'chave' => ['descricao'], 'sumido_inativa' => true],
         // A loja leva a carteira (vendedores) e o plano/cobrança padrão.
         'lojas' => ['lote' => 500, 'incremental' => false, 'chave' => ['codigo_externo'], 'sumido_inativa' => true],
         'creditos' => ['lote' => 500, 'incremental' => false, 'chave' => ['codigo_externo_loja']],
@@ -132,7 +151,7 @@ return [
 
     // Grupos para o agendamento (routes/console.php).
     'grupos' => [
-        'cadastros' => ['filiais', 'regioes', 'tipos-venda', 'planos-pagamento', 'cobrancas', 'departamentos', 'secoes', 'marcas', 'supervisores', 'vendedores', 'redes', 'lojas', 'rotas', 'produtos', 'embalagens', 'metas'],
+        'cadastros' => ['filiais', 'regioes', 'tipos-venda', 'planos-pagamento', 'cobrancas', 'departamentos', 'secoes', 'marcas', 'supervisores', 'vendedores', 'redes', 'ramos-atividade', 'lojas', 'rotas', 'produtos', 'embalagens', 'metas'],
         'comercial' => ['precos', 'produtos-filiais', 'creditos', 'titulos'],
         'pedidos' => ['pedidos', 'entregas'],
         // Empresa de trade (docs/129 F1): a equipe comercial, a carteira e a rede da loja, sem o resto

@@ -80,10 +80,59 @@ class Estado
         return $this->ler('retrato-'.$rota.'.json');
     }
 
-    /** @param  array<string, string>  $retrato */
+    /**
+     * Grava item a item, sem montar o JSON inteiro na memória (chamado #35: retrato de centenas de
+     * milhares de itens). Mesmo formato de antes (objeto JSON chave => assinatura).
+     *
+     * @param  array<string, string>  $retrato
+     */
     public function gravarRetrato(string $rota, array $retrato): void
     {
-        $this->gravar('retrato-'.$rota.'.json', $retrato);
+        $this->garantirPasta();
+        $arquivo = 'retrato-'.$rota.'.json';
+        $temporario = $this->caminho($arquivo.'.tmp');
+        $saida = fopen($temporario, 'wb');
+        flock($saida, LOCK_EX);
+        fwrite($saida, '{');
+        $primeiro = true;
+        foreach ($retrato as $chave => $assinatura) {
+            fwrite($saida, ($primeiro ? '' : ',')."\n    ".json_encode((string) $chave, JSON_UNESCAPED_UNICODE).': '.json_encode($assinatura, JSON_UNESCAPED_UNICODE));
+            $primeiro = false;
+        }
+        fwrite($saida, $primeiro ? '}' : "\n}");
+        flock($saida, LOCK_UN);
+        fclose($saida);
+        rename($temporario, $this->caminho($arquivo));
+    }
+
+    /**
+     * Trava da rota (chamado #35): duas execuções da mesma rota ao mesmo tempo (a carga feita à mão e
+     * o agendador) mandavam os mesmos lotes juntas e brigavam pela marca e pelo retrato. É um
+     * `flock` num arquivo da pasta de estado: o sistema solta sozinho quando o processo termina,
+     * mesmo morto no meio (sem trava presa até expirar). Devolve a função que solta, ou null se
+     * outra execução está com a rota.
+     *
+     * @return (callable(): void)|null
+     */
+    public function travar(string $rota): ?callable
+    {
+        $this->garantirPasta();
+        $trava = @fopen($this->caminho('trava-'.$rota.'.lock'), 'c');
+        if ($trava === false) {
+            return null;
+        }
+        if (! flock($trava, LOCK_EX | LOCK_NB)) {
+            fclose($trava);
+
+            return null;
+        }
+
+        return function () use ($trava): void {
+            if (is_resource($trava)) {
+                flock($trava, LOCK_UN);
+                fclose($trava);
+            }
+        };
     }
 
     /** @param  list<array{codigo: ?string, mensagem: string, item: array<string, mixed>}>  $recusados */
@@ -93,8 +142,15 @@ class Estado
             return;
         }
         $this->garantirPasta();
-        $linhas = array_map(fn ($r) => json_encode(['em' => $quando->toIso8601String(), 'rota' => $rota, ...$r], JSON_UNESCAPED_UNICODE), $recusados);
-        file_put_contents($this->caminho('recusados-'.$quando->format('Y-m-d').'.jsonl'), implode("\n", $linhas)."\n", FILE_APPEND | LOCK_EX);
+        // Linha a linha (chamado #35): sem montar o texto do lote inteiro na memória.
+        $saida = fopen($this->caminho('recusados-'.$quando->format('Y-m-d').'.jsonl'), 'ab');
+        flock($saida, LOCK_EX);
+        $em = $quando->toIso8601String();
+        foreach ($recusados as $r) {
+            fwrite($saida, json_encode(['em' => $em, 'rota' => $rota, ...$r], JSON_UNESCAPED_UNICODE)."\n");
+        }
+        flock($saida, LOCK_UN);
+        fclose($saida);
     }
 
     private function ler(string $arquivo): array

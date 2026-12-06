@@ -23,6 +23,12 @@ use Throwable;
  *
  * Uma rota que falha (ERP fora, 401/403, tentativas esgotadas) não impede as outras; o comando
  * termina com erro para o agendador/monitor avisar.
+ *
+ * Chamado #35:
+ * - cada rota roda com a trava dela (Estado::travar): se outra execução (a carga à mão, o agendador)
+ *   está com a rota, esta pula a rota com aviso, sem mandar nada, e segue para as outras;
+ * - o limite de memória sobe para `extrator.memoria` (EXTRATOR_MEMORIA), sem depender do php.ini
+ *   do servidor ou do contêiner (o padrão do PHP, 128 MB, não aguenta a carga inteira).
  */
 class SincronizarCommand extends Command
 {
@@ -36,6 +42,8 @@ class SincronizarCommand extends Command
 
     public function handle(FonteErp $fonte): int
     {
+        self::subirMemoria((string) config('extrator.memoria'));
+
         try {
             $sincronizador = new Sincronizador($fonte, ClienteHorus::daConfiguracao(), Estado::daConfiguracao(), (array) config('extrator.rotas'));
         } catch (ErroHorus $e) {
@@ -50,7 +58,16 @@ class SincronizarCommand extends Command
         }
 
         $falhou = false;
+        $estado = Estado::daConfiguracao();
         foreach ($rotas as $rota) {
+            $soltar = $estado->travar($rota);
+            if ($soltar === null) {
+                $aviso = "{$rota}: outra execução está sincronizando esta rota agora; pulada (vai na próxima).";
+                $this->warn($aviso);
+                Log::warning('[extrator] '.$aviso);
+
+                continue;
+            }
             try {
                 $resultado = $sincronizador->sincronizar($rota, (bool) $this->option('completa'), (bool) $this->option('simular'), (bool) $this->option('inativar-sumidos'));
                 if ($resultado->sumidosRetidos) {
@@ -70,10 +87,46 @@ class SincronizarCommand extends Command
                 $mensagem = self::semCredenciais($e->getMessage());
                 $this->error("{$rota}: {$mensagem}");
                 Log::error("[extrator] {$rota} falhou", ['erro' => $mensagem]);
+            } finally {
+                $soltar();
             }
         }
 
         return $falhou ? self::FAILURE : self::SUCCESS;
+    }
+
+    /**
+     * Sobe o memory_limit para `$limite` (ex.: "512M"; vazio = não mexe). Só sobe: limite maior no
+     * php.ini, ou ilimitado (-1), fica como está.
+     */
+    public static function subirMemoria(string $limite): void
+    {
+        $limite = trim($limite);
+        if ($limite === '') {
+            return;
+        }
+        $atual = self::bytes((string) ini_get('memory_limit'));
+        $novo = self::bytes($limite);
+        if ($atual !== -1 && ($novo === -1 || $novo > $atual)) {
+            ini_set('memory_limit', $limite);
+        }
+    }
+
+    /** "512M" / "1G" / "134217728" / "-1" em bytes (-1 = ilimitado). */
+    public static function bytes(string $valor): int
+    {
+        $valor = trim($valor);
+        if ($valor === '' || $valor === '-1') {
+            return -1;
+        }
+        $numero = (int) $valor;
+
+        return match (strtoupper(substr($valor, -1))) {
+            'G' => $numero * 1024 ** 3,
+            'M' => $numero * 1024 ** 2,
+            'K' => $numero * 1024,
+            default => $numero,
+        };
     }
 
     /**

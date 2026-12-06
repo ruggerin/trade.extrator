@@ -9,8 +9,9 @@ use Illuminate\Support\Str;
 
 /**
  * Cliente da API de integração do Horus (docs/119 §2-§3): leitura paginada e PUT em lotes, `Idempotency-Key` por
- * lote, nova tentativa em 429 (Retry-After) e 5xx/timeout (espera crescente, mesma chave), parada
- * em 401/403/422 (não adianta repetir). O resultado item a item volta somado.
+ * lote, nova tentativa em 429 (Retry-After), 409 (lote ainda em processamento) e 5xx/timeout (espera
+ * crescente, mesma chave), parada em 401/403/422 (não adianta repetir). O resultado item a item
+ * volta somado.
  */
 class ClienteHorus
 {
@@ -39,13 +40,14 @@ class ClienteHorus
     }
 
     /**
-     * Manda todos os itens da rota em lotes de `$tamanhoLote`.
+     * Manda todos os itens da rota em lotes de `$tamanhoLote`. `$aoRecusar` recebe os recusados de
+     * cada lote assim que o Horus responde (ver ResultadoEnvio).
      *
      * @param  iterable<array<string, mixed>>  $itens
      */
-    public function enviar(string $rota, iterable $itens, int $tamanhoLote, bool $simular = false, ?string $prefixoChave = null): ResultadoEnvio
+    public function enviar(string $rota, iterable $itens, int $tamanhoLote, bool $simular = false, ?string $prefixoChave = null, ?callable $aoRecusar = null): ResultadoEnvio
     {
-        $resultado = new ResultadoEnvio($rota);
+        $resultado = new ResultadoEnvio($rota, $aoRecusar);
         $prefixo = $prefixoChave ?? $rota.'-'.now()->format('YmdHis').'-'.Str::lower(Str::random(6));
         $lote = [];
         $numero = 0;
@@ -115,6 +117,15 @@ class ClienteHorus
             }
             if ($resposta->status() === 429) {
                 $this->esperarOuDesistir($tentativa++, max(1, (int) $resposta->header('Retry-After')), 'Limite de requisições do Horus (429).');
+
+                continue;
+            }
+            // 409 da Idempotency-Key (chamado #35): a tentativa anterior deste mesmo lote (que deu
+            // timeout aqui) ainda está rodando no Horus. Esperar e repetir com a mesma chave devolve a
+            // resposta dela quando terminar, sem gravar duas vezes.
+            if ($resposta->status() === 409) {
+                $espera = (int) ($this->esperas[$tentativa] ?? 0);
+                $this->esperarOuDesistir($tentativa++, max($espera, (int) $resposta->header('Retry-After'), 1), 'O Horus ainda está processando este lote (409).');
 
                 continue;
             }

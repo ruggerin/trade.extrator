@@ -2,6 +2,7 @@
 
 namespace Tests\Feature;
 
+use App\Console\Commands\SincronizarCommand;
 use App\Erp\FonteErp;
 use App\Erp\Winthor\WinthorFonte;
 use App\Horus\ClienteHorus;
@@ -108,6 +109,58 @@ class SincronizacaoTest extends TestCase
         $this->assertStringContainsString('latitude é obrigatório', $log);
     }
 
+    public function test_recusados_vao_para_o_log_a_cada_lote_sem_esperar_o_fim_da_rota(): void
+    {
+        // Chamado #35: os recusados não ficam todos na memória até o fim. Se o segundo lote derruba a
+        // rota, os do primeiro já estão no log.
+        Carbon::setTestNow('2026-11-25 10:00:00');
+        Http::fake(['*' => Http::sequence()
+            ->push(['total' => 2, 'created' => 0, 'errors' => 2, 'results' => [
+                ['item' => 1, 'codigo_externo' => 'T1', 'result' => 'error', 'message' => 'Loja não encontrada.'],
+                ['item' => 2, 'codigo_externo' => 'T2', 'result' => 'error', 'message' => 'Loja não encontrada.'],
+            ]])
+            ->push(['message' => 'Token inválido.'], 401)]);
+        $fonte = new class implements FonteErp
+        {
+            public function ler(string $rota, ?CarbonInterface $desde): iterable
+            {
+                foreach (['T1', 'T2', 'T3'] as $codigo) {
+                    yield ['codigo_externo' => $codigo];
+                }
+            }
+        };
+        $sincronizador = new Sincronizador(
+            $fonte,
+            new ClienteHorus('https://horus.teste/api/integracao/v1', 't', 10, [1], fn () => null),
+            new Estado($this->pasta),
+            ['titulos' => ['lote' => 2, 'incremental' => true]],
+        );
+
+        try {
+            $sincronizador->sincronizar('titulos');
+            $this->fail('O 401 do segundo lote devia parar a rota.');
+        } catch (ErroHorus) {
+        }
+
+        $linhas = file($this->pasta.DIRECTORY_SEPARATOR.'recusados-2026-11-25.jsonl', FILE_IGNORE_NEW_LINES);
+        $this->assertCount(2, $linhas);
+        $this->assertSame(['T1', 'T2'], array_map(fn ($l) => json_decode($l, true)['codigo'], $linhas));
+        $this->assertSame('titulos', json_decode($linhas[0], true)['rota']);
+        $this->assertNull((new Estado($this->pasta))->marca('titulos'));
+    }
+
+    public function test_simulacao_nao_grava_recusados(): void
+    {
+        Http::fake(['*' => Http::response(['total' => 1, 'created' => 0, 'errors' => 1, 'results' => [
+            ['item' => 1, 'codigo_externo' => 'X', 'result' => 'error', 'message' => 'Recusado.'],
+        ]])]);
+
+        $resultado = $this->sincronizador()->sincronizar('lojas', simular: true);
+
+        $this->assertSame(1, $resultado->totalRecusados);
+        $this->assertSame([], glob($this->pasta.DIRECTORY_SEPARATOR.'recusados-*.jsonl') ?: []);
+    }
+
     public function test_todas_as_rotas_tem_consulta_e_so_passam_os_parametros_usados(): void
     {
         $fonte = WinthorFonte::daConfiguracao();
@@ -119,7 +172,7 @@ class SincronizacaoTest extends TestCase
                 $this->assertMatchesRegularExpression('/:'.$nome.'\b/', $sql, $rota);
             }
         }
-        $this->assertSame(['regiao'], array_keys($fonte->binds($fonte->consulta('produtos'), null)));
+        $this->assertSame(['regiao', 'so_forca_vendas', 'so_revenda'], array_keys($fonte->binds($fonte->consulta('produtos'), null)));
         $this->assertSame('1900-01-01 00:00:00', $fonte->binds($fonte->consulta('pedidos'), null)['desde']);
     }
 
@@ -133,6 +186,49 @@ class SincronizacaoTest extends TestCase
         $this->assertSame(['pedidos', 'entregas'], array_column($this->lidas, 'rota'));
 
         $this->artisan('horus:sincronizar', ['rotas' => ['nada']])->assertExitCode(2);
+    }
+
+    public function test_rota_travada_por_outra_execucao_e_pulada_e_as_outras_seguem(): void
+    {
+        // Chamado #35: a carga à mão e o agendador mandando a mesma rota ao mesmo tempo.
+        config(['extrator.horus.url' => 'https://horus.teste/api/integracao/v1', 'extrator.horus.token' => 't', 'extrator.estado' => $this->pasta]);
+        $this->app->instance(FonteErp::class, $this->fonte());
+        $this->horusAceita();
+        $soltar = (new Estado($this->pasta))->travar('pedidos');
+
+        $this->artisan('horus:sincronizar', ['--grupo' => 'pedidos'])
+            ->expectsOutputToContain('pedidos: outra execução está sincronizando esta rota agora; pulada')
+            ->assertSuccessful();
+        $this->assertSame(['entregas'], array_column($this->lidas, 'rota'));
+        $this->assertNull((new Estado($this->pasta))->marca('pedidos'));
+
+        // Solta: a próxima roda, e a trava da execução terminada também foi solta.
+        $soltar();
+        $this->artisan('horus:sincronizar', ['--grupo' => 'pedidos'])->assertSuccessful();
+        $this->assertSame(['entregas', 'pedidos', 'entregas'], array_column($this->lidas, 'rota'));
+        $this->assertNotNull((new Estado($this->pasta))->travar('entregas'));
+    }
+
+    public function test_limite_de_memoria_so_sobe(): void
+    {
+        $antes = ini_get('memory_limit');
+        try {
+            ini_set('memory_limit', '128M');
+            SincronizarCommand::subirMemoria('512M');
+            $this->assertSame('512M', ini_get('memory_limit'));
+            SincronizarCommand::subirMemoria('256M');
+            $this->assertSame('512M', ini_get('memory_limit'));
+            SincronizarCommand::subirMemoria('');
+            $this->assertSame('512M', ini_get('memory_limit'));
+            ini_set('memory_limit', '-1');
+            SincronizarCommand::subirMemoria('1G');
+            $this->assertSame('-1', ini_get('memory_limit'));
+            $this->assertSame(134217728, SincronizarCommand::bytes('134217728'));
+            $this->assertSame(1024 ** 3, SincronizarCommand::bytes('1G'));
+            $this->assertSame('512M', config('extrator.memoria'));
+        } finally {
+            ini_set('memory_limit', $antes);
+        }
     }
 
     public function test_sem_token_configurado_nao_roda(): void
