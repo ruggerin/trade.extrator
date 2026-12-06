@@ -2,11 +2,13 @@
 
 namespace App\Http\Controllers;
 
+use App\Painel\AcessoPainel;
 use App\Painel\Agenda;
 use App\Painel\RegistroExecucoes;
 use App\Sincronizacao\Estado;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\RateLimiter;
 use Illuminate\View\View;
@@ -50,32 +52,52 @@ class PainelController extends Controller
 
     public function entrar(): View
     {
-        return view('painel.entrar');
+        return view('painel.entrar', [
+            'comUsuarios' => AcessoPainel::temUsuarios(),
+            'comEmergencia' => AcessoPainel::senhaDeEmergencia() !== null,
+        ]);
     }
 
+    /**
+     * Com e-mail: usuário do painel. Sem e-mail: a `PAINEL_SENHA` (acesso de emergência).
+     * 5 tentativas por minuto por e-mail e IP.
+     */
     public function autenticar(Request $request): RedirectResponse
     {
-        $chave = 'painel-login:'.$request->ip();
+        $email = mb_strtolower(trim((string) $request->input('email')));
+        $senha = (string) $request->input('senha');
+        $chave = 'painel-login:'.$email.'|'.$request->ip();
         if (RateLimiter::tooManyAttempts($chave, 5)) {
-            return back()->withErrors(['senha' => 'Muitas tentativas. Espere '.RateLimiter::availableIn($chave).' s.']);
+            return back()->withInput(['email' => $email])
+                ->withErrors(['senha' => 'Muitas tentativas. Espere '.RateLimiter::availableIn($chave).' s.']);
         }
 
-        if (! hash_equals((string) config('extrator.painel.senha'), (string) $request->input('senha'))) {
+        $ok = $email !== ''
+            ? AcessoPainel::temUsuarios() && Auth::attempt(['email' => $email, 'password' => $senha])
+            : AcessoPainel::senhaDeEmergencia() !== null && hash_equals(AcessoPainel::senhaDeEmergencia(), $senha);
+
+        if (! $ok) {
             RateLimiter::hit($chave, 60);
 
-            return back()->withErrors(['senha' => 'Senha incorreta.']);
+            return back()->withInput(['email' => $email])
+                ->withErrors(['senha' => $email !== '' ? 'E-mail ou senha incorretos.' : 'Senha incorreta.']);
         }
 
         RateLimiter::clear($chave);
         $request->session()->regenerate();
-        $request->session()->put('painel.logado', true);
+        if ($email === '') {
+            $request->session()->put('painel.emergencia', true);
+            Log::warning('[painel] entrada com a PAINEL_SENHA', ['ip' => $request->ip()]);
+        }
 
-        return redirect()->route('painel');
+        return redirect()->intended(route('painel'));
     }
 
     public function sair(Request $request): RedirectResponse
     {
+        Auth::logout();
         $request->session()->invalidate();
+        $request->session()->regenerateToken();
 
         return redirect()->route('painel.entrar');
     }

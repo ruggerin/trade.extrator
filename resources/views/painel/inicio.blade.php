@@ -10,22 +10,11 @@
 @endsection
 
 @section('corpo')
-<header class="topo">
-    <div class="conteudo">
-        <div class="marca">Extrator Horus <span>· painel</span></div>
-        <div class="info">
-            <span class="item">Perfil <b>{{ $perfil === 'trade' ? 'trade' : 'força de vendas' }}</b></span>
-            <span class="item">Horus <b>{{ $horus }}</b></span>
-            @if ($perfil !== 'trade')
-                <span class="item">Pedidos ao Winthor <b>{{ $gravaPedidos ? 'ligado' : 'desligado' }}</b></span>
-            @endif
-            <form method="post" action="{{ route('painel.sair') }}" style="margin: 0;">
-                @csrf
-                <button type="submit">Sair</button>
-            </form>
-        </div>
-    </div>
-</header>
+@include('painel._topo', ['aba' => 'extracao', 'info' => array_filter([
+    'Perfil' => $perfil === 'trade' ? 'trade' : 'força de vendas',
+    'Horus' => $horus,
+    'Pedidos ao Winthor' => $perfil !== 'trade' ? ($gravaPedidos ? 'ligado' : 'desligado') : null,
+])])
 
 <main class="conteudo">
     @if (session('aviso'))
