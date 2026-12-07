@@ -31,6 +31,9 @@ if (config('extrator.perfil') !== 'trade') {
 
     // Pedido de venda do Horus para o Winthor e a situação de volta. Sem ERP_GRAVAR_PEDIDOS, não faz nada.
     Schedule::command('horus:enviar-pedidos')->description('Pedidos de venda para o Winthor')->everyFiveMinutes()->withoutOverlapping(30);
+
+    // Cliente novo pedido pelo vendedor para o Winthor e o código de volta (docs/143). Sem ERP_GRAVAR_CLIENTES, não faz nada.
+    Schedule::command('horus:enviar-clientes')->description('Clientes novos para o Winthor')->everyFiveMinutes()->withoutOverlapping(30);
 }
 
 if (config('mcp.habilitado')) {

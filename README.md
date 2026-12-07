@@ -81,6 +81,7 @@ ERP_PRODUTOS_SO_FORCA_VENDAS=false  # true: só PCPRODUT.ENVIARFORCAVENDAS = 'S'
 ERP_PRODUTOS_SO_REVENDA=false       # true: só PCPRODUT.REVENDA = 'S'; o resto vai inativo (Boa Mesa: true)
 ERP_TITULOS_CHAVE_TRANSACAO=false   # true: título = NUMTRANSVENDA-PREST; ligar só com o passo "Chave dos títulos" (Boa Mesa: true)
 ERP_GRAVAR_PEDIDOS=false  # deixe false até homologar (ver "Pedido de venda do Horus para o Winthor")
+ERP_GRAVAR_CLIENTES=false # deixe false até validar a PCCLIENTFV (ver "Cliente novo do Horus para o Winthor")
 
 # Limite de memória do horus:sincronizar (só sobe; o padrão do PHP, 128M, não aguenta a carga inteira)
 EXTRATOR_MEMORIA=512M
@@ -155,7 +156,7 @@ Confira o que vai rodar e quando com `php artisan schedule:list`.
 |---|---|
 | ambos | `--grupo=pedidos` a cada 15 min |
 | `trade` | `--grupo=equipe` todo dia 02:00; `--completa` domingo 03:00 |
-| `forca_de_vendas` | `--grupo=cadastros` todo dia 02:00 (`--completa` domingo 03:00); `--grupo=comercial` a cada 30 min; `horus:enviar-pedidos` a cada 5 min (não faz nada com `ERP_GRAVAR_PEDIDOS=false`) |
+| `forca_de_vendas` | `--grupo=cadastros` todo dia 02:00 (`--completa` domingo 03:00); `--grupo=comercial` a cada 30 min; `horus:enviar-pedidos` e `horus:enviar-clientes` a cada 5 min (não fazem nada com `ERP_GRAVAR_PEDIDOS=false` / `ERP_GRAVAR_CLIENTES=false`) |
 
 ### 8. Painel (opcional)
 
@@ -259,6 +260,7 @@ php artisan horus:conferir-lojas                  # lojas do Horus × clientes d
 php artisan horus:estrutura [TABELAS...]          # levanta a estrutura do ERP (só leitura)
 php artisan horus:estrutura --procurar=ROTA       # tabelas com ROTA no nome
 php artisan horus:enviar-pedidos [--simular]      # pedido de venda do Horus para o Winthor
+php artisan horus:enviar-clientes [--simular]     # cliente novo pedido pelo vendedor para o Winthor
 ```
 
 ## Como se comporta
@@ -377,6 +379,32 @@ a posição da `PCPEDC` vai ao Horus quando muda.
   24 h da posição final (marca em `retrato-pedidos-venda-acompanhamento-concluidos.json` na pasta
   de estado); ao ligar, os já faturados dos últimos N dias são lidos uma vez. Erro de consulta num
   pedido não para os outros e vai para o log só com o código `ORA-`.
+
+## Cliente novo do Horus para o Winthor
+
+Só no perfil `forca_de_vendas`, e **desligado por padrão** (docs/143 do Horus).
+
+```bash
+php artisan horus:estrutura PCCLIENTFV            # colunas, tipos e obrigatórias da fila na base
+php artisan horus:enviar-clientes --simular       # monta os valores e mostra o primeiro; não grava nada
+php artisan horus:enviar-clientes                 # grava (só com ERP_GRAVAR_CLIENTES=true)
+```
+
+O vendedor pede o cadastro no app, o gestor aprova, e o comando grava os clientes `APROVADO` na fila
+de clientes da força de vendas do Winthor (`PCCLIENTFV`). Gravou = `RECEBIDO` no Horus; faltou dado
+ou o Winthor recusou o dado (ORA-01400, ORA-12899...) = `ERRO` com a mensagem, só daquele cliente.
+Depois confere: com o `CODCLI` na fila (ou o cliente já criado na `PCCLIENT` com o mesmo CNPJ a
+partir do dia do envio) = `INTEGRADO`, e o Horus cria a loja com esse código; rejeitado = `ERRO`.
+
+- **A estrutura da `PCCLIENTFV` não está confirmada.** As colunas não estão no código: ficam em
+  `resources/sql/winthor/cliente-fv/` (`inserir.sql`, `situacao.sql`, `cliente-criado.sql`,
+  `excluir.sql`), marcadas "A VALIDAR NO WINTHOR". Ajuste lá (ou aponte `ERP_SQL_CLIENTES` para outra
+  pasta) depois do `horus:estrutura`. O cabeçalho de `inserir.sql` lista todos os valores disponíveis.
+- O que o Horus não tem vem do `.env`: `ERP_CLIENTE_PRACA_PADRAO`, `ERP_CLIENTE_ATIVIDADE_PADRAO` e
+  `ERP_CLIENTE_RCA_PADRAO` (para quem pediu sem estar ligado a um vendedor).
+- A chave na fila é o CNPJ: cliente que já está lá não é gravado de novo; o rejeitado é trocado pelo
+  corrigido. Precisa de `INSERT`/`DELETE` na `PCCLIENTFV` (`ERP_CONEXAO_CLIENTES`; sem ela, a conexão
+  dos pedidos). **Validar numa base de homologação antes de ligar.**
 
 ## Desenvolvimento
 

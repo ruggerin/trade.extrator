@@ -53,7 +53,7 @@ return [
         'blocos' => [
             'Carteira e vendedores' => ['PCUSUARI', 'PCSUPERV', 'PCUSURCLI'],
             'Rota de visita' => ['PCROTACLI', 'PCPRACA', 'PCROTAEXP'],
-            'Cadastro do cliente' => ['PCCLIENT', 'PCCONTATO', 'PCREDECLIENTE', 'PCATIVI', 'PCCIDADE', 'PCPLPAGCLI'],
+            'Cadastro do cliente' => ['PCCLIENT', 'PCCLIENTFV', 'PCCONTATO', 'PCREDECLIENTE', 'PCATIVI', 'PCCIDADE', 'PCPLPAGCLI'],
             'Contas a receber e crédito' => ['PCPREST', 'PCCOB'],
             'Metas' => ['PCMETA'],
             'Histórico de pedidos' => ['PCPEDC', 'PCPEDI', 'PCNFSAID'],
@@ -83,6 +83,22 @@ return [
         // Motivo do corte pela consulta pedidos-venda/motivos-corte.sql, "A VALIDAR NO WINTHOR".
         // Desligado = o motivo sai só de PCPEDI.CORTE/QTFALTA.
         'acompanhamento_motivos' => (bool) env('ERP_PEDIDOS_MOTIVOS_CORTE', false),
+    ],
+
+    /*
+     * Cliente novo pedido pelo vendedor no Horus para a fila de clientes do Winthor (PCCLIENTFV),
+     * `horus:enviar-clientes`, docs/143 no repositório do Horus. Desligado: a estrutura da PCCLIENTFV
+     * ainda não foi validada; os comandos ficam em `sql` (arquivos "A VALIDAR NO WINTHOR") e quem
+     * implanta ajusta lá. Os padrões cobrem o que o Horus não tem: RCA de quem não está ligado a um
+     * vendedor, praça e ramo de atividade (código do Winthor).
+     */
+    'clientes_novos' => [
+        'gravar' => (bool) env('ERP_GRAVAR_CLIENTES', false),
+        'conexao' => env('ERP_CONEXAO_CLIENTES', env('ERP_CONEXAO_PEDIDOS', env('ERP_CONEXAO', 'winthor'))),
+        'sql' => env('ERP_SQL_CLIENTES', env('ERP_SQL', resource_path('sql/winthor')).DIRECTORY_SEPARATOR.'cliente-fv'),
+        'rca_padrao' => env('ERP_CLIENTE_RCA_PADRAO'),
+        'praca_padrao' => env('ERP_CLIENTE_PRACA_PADRAO'),
+        'atividade_padrao' => env('ERP_CLIENTE_ATIVIDADE_PADRAO'),
     ],
 
     // Limite de memória do `horus:sincronizar` (chamado #35): a carga inteira não cabe nos 128 MB

@@ -1,0 +1,246 @@
+<?php
+
+namespace Tests\Feature;
+
+use App\Erp\Winthor\ClienteIncompleto;
+use App\Erp\Winthor\ClientesWinthor;
+use App\Horus\ClienteHorus;
+use App\Sincronizacao\EnvioClientes;
+use App\Sincronizacao\Estado;
+use Illuminate\Http\Client\Request;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Http;
+use Illuminate\Support\Facades\Schema;
+use RuntimeException;
+use Tests\TestCase;
+
+/**
+ * Cliente novo do Horus para a fila de clientes do Winthor (PCCLIENTFV) e o código de volta
+ * (docs/143). O Winthor é imitado no SQLite em memória com as colunas dos SQL de
+ * resources/sql/winthor/cliente-fv (os mesmos que vão para a base); a API do Horus, no Http::fake.
+ */
+class EnvioClientesTest extends TestCase
+{
+    /** @var array<string, list<array<string, mixed>>> clientes por status (páginas de 1) */
+    private array $fila = [];
+
+    /** @var list<array<string, mixed>> retornos que chegaram ao Horus */
+    private array $retornos = [];
+
+    private string $pasta;
+
+    protected function setUp(): void
+    {
+        parent::setUp();
+        $this->pasta = sys_get_temp_dir().DIRECTORY_SEPARATOR.'extrator-clientes-'.uniqid();
+
+        Schema::create('PCCLIENTFV', function ($t) {
+            foreach (['CGCENT', 'TIPOFJ', 'CLIENTE', 'FANTASIA', 'IEENT', 'ENDERENT', 'NUMEROENT', 'COMPLEMENTOENT', 'BAIRROENT', 'MUNICENT',
+                'ESTENT', 'CEPENT', 'TELENT', 'EMAIL', 'EMAILNFE', 'PONTOREFER', 'CODUSUR1', 'CODPLPAG', 'CODCOB', 'CODFILIALNF', 'CODPRACA',
+                'CODATV1', 'LATITUDE', 'LONGITUDE', 'OBS', 'DTINCLUSAO', 'CODCLI', 'OBSERVACAO_PC'] as $c) {
+                $t->string($c)->nullable();
+            }
+            $t->integer('IMPORTADO');
+        });
+        // Endereço grande demais falha como no Oracle, para testar o erro de dado de um cliente só.
+        DB::statement("CREATE TRIGGER endereco_curto BEFORE INSERT ON PCCLIENTFV WHEN length(NEW.ENDERENT) > 40 BEGIN SELECT RAISE(ABORT, 'ORA-12899: value too large for column ENDERENT'); END");
+        Schema::create('PCCLIENT', function ($t) {
+            $t->string('CODCLI');
+            $t->string('CGCENT');
+            $t->string('DTCADASTRO');
+        });
+
+        Http::fake(function (Request $r) {
+            if ($r->method() === 'PUT') {
+                array_push($this->retornos, ...$r['items']);
+
+                return Http::response(['total' => count($r['items']), 'results' => []]);
+            }
+            parse_str((string) parse_url($r->url(), PHP_URL_QUERY), $q);
+            $clientes = $this->fila[$q['status']] ?? [];
+            $pagina = (int) ($q['cursor'] ?? 0);
+
+            return Http::response([
+                'data' => array_slice($clientes, $pagina, 1),
+                'next_cursor' => $pagina + 1 < count($clientes) ? (string) ($pagina + 1) : null,
+            ]);
+        });
+    }
+
+    private function winthor(array $padroes = ['praca' => '12', 'atividade' => '3'], ?string $pastaSql = null): ClientesWinthor
+    {
+        return new ClientesWinthor('sqlite', $pastaSql ?? resource_path('sql/winthor/cliente-fv'), '1', 'America/Manaus', $padroes);
+    }
+
+    private function envio(): EnvioClientes
+    {
+        return new EnvioClientes(
+            new ClienteHorus('https://horus.teste/api/integracao/v1', 't', 10, [1], fn () => null),
+            $this->winthor(),
+            new Estado($this->pasta),
+            'America/Manaus',
+        );
+    }
+
+    private function cliente(array $extra = []): array
+    {
+        return array_replace([
+            'uuid' => 'c-1',
+            'status' => 'APROVADO',
+            'cnpj' => '11222333000181',
+            'cnpj_formatado' => '11.222.333/0001-81',
+            'tipo_pessoa' => 'J',
+            'razao_social' => 'Mercado Bom Preço Ltda',
+            'fantasia' => 'Bom Preço',
+            'inscricao_estadual' => null,
+            'cnae' => '4711302',
+            'endereco' => 'Rua das Flores',
+            'numero' => '100',
+            'complemento' => null,
+            'bairro' => 'Centro',
+            'cidade' => 'Manaus',
+            'uf' => 'AM',
+            'cep' => '69000000',
+            'codigo_ibge' => '1302603',
+            'telefone' => '92999990000',
+            'email' => null,
+            'contato_nome' => 'Joana',
+            'contato_telefone' => '92988887777',
+            'latitude' => -3.1019,
+            'longitude' => -60.025,
+            'observacao' => 'Abre às 7h',
+            'vendedor_codigo_externo' => '57',
+            'plano_pagamento_codigo_externo' => '030',
+            'cobranca_codigo_externo' => null,
+            'filial_codigo_externo' => null,
+            'regiao_codigo_externo' => '2',
+            'aprovado_em' => '2026-12-07T14:00:00Z',
+            'enviado_erp_em' => null,
+        ], $extra);
+    }
+
+    public function test_mapeamento_dos_valores_e_o_que_falta(): void
+    {
+        $valores = $this->winthor()->valores($this->cliente());
+
+        $this->assertSame('11.222.333/0001-81', $valores['cgcent']);
+        $this->assertSame('11222333000181', $valores['cnpj']);
+        $this->assertSame(['57', '030', null, '1', '2', '12', '3'], [
+            $valores['codusur1'], $valores['codplpag'], $valores['codcob'], $valores['codfilialnf'], $valores['numregiao'], $valores['codpraca'], $valores['codatv1'],
+        ]);
+        // Aprovado às 14h UTC = 10h em Manaus.
+        $this->assertSame('2026-12-07 10:00:00', $valores['dtinclusao']);
+        $this->assertSame('Abre às 7h | Contato: Joana 92988887777 | CNAE 4711302 | Horus c-1', $valores['obs']);
+        $this->assertSame(1, $valores['importado']);
+
+        // Sem RCA no Horus, vale o padrão do .env; sem os dois, falta.
+        $semRca = $this->cliente(['vendedor_codigo_externo' => null]);
+        $this->assertSame('99', $this->winthor(['rca' => '99'])->valores($semRca)['codusur1']);
+        try {
+            $this->winthor([])->valores($this->cliente(['vendedor_codigo_externo' => null, 'cidade' => '', 'cnpj' => '123']));
+            $this->fail('Devia recusar o cliente incompleto.');
+        } catch (ClienteIncompleto $e) {
+            $this->assertSame('Falta para gravar no Winthor: CNPJ/CPF, cidade, código do vendedor (RCA) de quem pediu.', $e->getMessage());
+        }
+    }
+
+    public function test_grava_na_fila_com_o_sql_isolado_e_devolve_recebido_ou_erro(): void
+    {
+        $this->fila['APROVADO'] = [
+            $this->cliente(),
+            $this->cliente(['uuid' => 'c-2', 'cnpj' => '11444777000161', 'cnpj_formatado' => '11.444.777/0001-61', 'razao_social' => null]),
+            $this->cliente(['uuid' => 'c-3', 'cnpj' => '52998224725', 'cnpj_formatado' => '529.982.247-25', 'endereco' => str_repeat('Avenida ', 8)]),
+        ];
+
+        $resultado = $this->envio()->enviar();
+
+        $this->assertSame([3, 1, 1, 1], [$resultado->lidos, $resultado->gravados, $resultado->incompletos, $resultado->recusadosPeloErp]);
+        $linha = (array) DB::table('PCCLIENTFV')->first();
+        $this->assertSame(['11.222.333/0001-81', 'MERCADO BOM PREçO LTDA', 'ISENTO', 'RUA DAS FLORES', 'AM', '69000000', '57', '12', '3', 1], [
+            $linha['CGCENT'], $linha['CLIENTE'], $linha['IEENT'], $linha['ENDERENT'], $linha['ESTENT'], $linha['CEPENT'], $linha['CODUSUR1'],
+            $linha['CODPRACA'], $linha['CODATV1'], (int) $linha['IMPORTADO'],
+        ]);
+        $this->assertSame('2026-12-07 10:00:00', $linha['DTINCLUSAO']);
+
+        $this->assertSame(['uuid' => 'c-1', 'situacao' => 'RECEBIDO'], $this->retornos[0]);
+        $this->assertSame('ERRO', $this->retornos[1]['situacao']);
+        $this->assertStringContainsString('razão social', $this->retornos[1]['mensagens'][0]['texto']);
+        $this->assertSame('ERRO', $this->retornos[2]['situacao']);
+        $this->assertStringContainsString('ORA-12899', $this->retornos[2]['mensagens'][0]['texto']);
+        $this->assertStringNotContainsString('insert into', strtolower($this->retornos[2]['mensagens'][0]['texto']));
+    }
+
+    public function test_reenvio_nao_duplica_e_rejeitado_e_trocado_pelo_corrigido(): void
+    {
+        $this->fila['APROVADO'] = [$this->cliente()];
+        $this->envio()->enviar();
+
+        // O RECEBIDO se perdeu: o cliente volta APROVADO e já está na fila.
+        $resultado = $this->envio()->enviar();
+        $this->assertSame([0, 1], [$resultado->gravados, $resultado->jaNaFila]);
+        $this->assertSame(1, DB::table('PCCLIENTFV')->count());
+
+        // Rejeitado no Winthor, corrigido no Horus e reenviado: a fila fica com a versão nova.
+        DB::table('PCCLIENTFV')->update(['IMPORTADO' => 3, 'OBSERVACAO_PC' => 'Praça obrigatória']);
+        $this->fila['APROVADO'] = [$this->cliente(['bairro' => 'Adrianópolis'])];
+        $this->assertSame(1, $this->envio()->enviar()->gravados);
+        $this->assertSame(1, DB::table('PCCLIENTFV')->count());
+        $this->assertSame(['ADRIANóPOLIS', 1], [DB::table('PCCLIENTFV')->value('BAIRROENT'), (int) DB::table('PCCLIENTFV')->value('IMPORTADO')]);
+    }
+
+    public function test_acompanha_a_fila_e_o_cliente_criado_na_pcclient(): void
+    {
+        $winthor = $this->winthor();
+        $documentos = [1 => '11222333000181', 2 => '11444777000161', 3 => '52998224725', 4 => '07552901001379', 5 => '11222333000262'];
+        $clientes = [];
+        foreach ($documentos as $n => $doc) {
+            $clientes[$n] = $this->cliente(['uuid' => "c-{$n}", 'cnpj' => $doc, 'cnpj_formatado' => null, 'status' => 'ENVIADO_ERP', 'enviado_erp_em' => '2026-12-07T13:00:00Z']);
+        }
+        foreach ([1, 2, 3] as $n) {
+            $winthor->gravar($winthor->valores($clientes[$n]));
+        }
+        $cgc = fn (int $n) => $winthor->valores($clientes[$n])['cgcent'];
+        DB::table('PCCLIENTFV')->where('CGCENT', $cgc(1))->update(['CODCLI' => '18450', 'IMPORTADO' => 2]);
+        DB::table('PCCLIENTFV')->where('CGCENT', $cgc(2))->update(['IMPORTADO' => 3, 'OBSERVACAO_PC' => ' Praça obrigatória ']);
+        // 4: a rotina apagou a linha da fila e o cliente está na PCCLIENT (cadastrado hoje);
+        // 5: só há um cliente antigo com o mesmo CNPJ (chamado #36), que não é o novo.
+        DB::table('PCCLIENT')->insert([
+            ['CODCLI' => '18460', 'CGCENT' => '07.552.901/0013-79', 'DTCADASTRO' => '2026-12-07 11:00:00'],
+            ['CODCLI' => '500', 'CGCENT' => '11.222.333/0002-62', 'DTCADASTRO' => '2020-01-01 00:00:00'],
+        ]);
+        $this->fila['ENVIADO_ERP'] = array_values($clientes);
+
+        $resultado = $this->envio()->acompanhar();
+
+        $this->assertSame(2, $resultado->integrados);
+        $this->assertSame([
+            ['uuid' => 'c-1', 'situacao' => 'INTEGRADO', 'codigo_cliente_erp' => '18450'],
+            ['uuid' => 'c-2', 'situacao' => 'ERRO', 'mensagens' => [['tipo' => 'ERRO', 'texto' => 'Praça obrigatória']]],
+            ['uuid' => 'c-4', 'situacao' => 'INTEGRADO', 'codigo_cliente_erp' => '18460'],
+        ], $this->retornos);
+    }
+
+    public function test_simulacao_nao_grava_e_comando_desligado_nao_faz_nada(): void
+    {
+        $this->fila['APROVADO'] = [$this->cliente()];
+
+        $resultado = $this->envio()->enviar(simular: true);
+        $this->assertSame(0, DB::table('PCCLIENTFV')->count());
+        $this->assertSame('11.222.333/0001-81', $resultado->exemplos[0]['cgcent']);
+        Http::assertSent(fn (Request $r) => $r->method() === 'PUT' && str_contains($r->url(), 'clientes-pendentes/retorno?dry_run=1'));
+
+        config(['extrator.clientes_novos.gravar' => false]);
+        $this->artisan('horus:enviar-clientes')->expectsOutputToContain('desligado')->assertSuccessful();
+    }
+
+    public function test_sql_com_bind_que_o_extrator_nao_entrega_avisa_com_o_nome(): void
+    {
+        $pasta = $this->pasta.DIRECTORY_SEPARATOR.'sql';
+        mkdir($pasta, 0777, true);
+        file_put_contents($pasta.'/situacao.sql', "-- comentário com :ignorado\nSELECT 'PENDENTE' AS SITUACAO, TO_CHAR('HH24:MI') AS X FROM PCCLIENTFV WHERE CGCENT = :cgcent AND CODPRACA = :inventado");
+
+        $this->expectException(RuntimeException::class);
+        $this->expectExceptionMessage(':inventado');
+        $this->winthor([], $pasta)->situacao($this->winthor()->valores($this->cliente()));
+    }
+}
