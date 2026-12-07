@@ -44,7 +44,7 @@ class EnviarClientesCommand extends Command
         }
 
         $falhou = false;
-        foreach (['enviar', 'acompanhar'] as $etapa) {
+        foreach (['enviar', 'acompanhar', 'remover'] as $etapa) {
             try {
                 $resultado = $envio->{$etapa}($simular);
                 $this->info($resultado->resumo());

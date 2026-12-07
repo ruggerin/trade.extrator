@@ -57,7 +57,7 @@ class EnvioClientesTest extends TestCase
                 return Http::response(['total' => count($r['items']), 'results' => []]);
             }
             parse_str((string) parse_url($r->url(), PHP_URL_QUERY), $q);
-            $clientes = $this->fila[$q['status']] ?? [];
+            $clientes = $this->fila[$q['status'] ?? (isset($q['remover_da_fila']) ? 'REMOVER' : '')] ?? [];
             $pagina = (int) ($q['cursor'] ?? 0);
 
             return Http::response([
@@ -130,7 +130,8 @@ class EnvioClientesTest extends TestCase
         ]);
         // Aprovado às 14h UTC = 10h em Manaus.
         $this->assertSame('2026-12-07 10:00:00', $valores['dtinclusao']);
-        $this->assertSame('Abre às 7h | Contato: Joana 92988887777 | CNAE 4711302 | Horus c-1', $valores['obs']);
+        $this->assertSame('Horus c-1 | Abre às 7h | Contato: Joana 92988887777 | CNAE 4711302', $valores['obs']);
+        $this->assertSame('Horus c-1', $valores['referencia']);
         $this->assertSame(1, $valores['importado']);
 
         // Sem RCA no Horus, vale o padrão do .env; sem os dois, falta.
@@ -242,5 +243,62 @@ class EnvioClientesTest extends TestCase
         $this->expectException(RuntimeException::class);
         $this->expectExceptionMessage(':inventado');
         $this->winthor([], $pasta)->situacao($this->winthor()->valores($this->cliente()));
+    }
+
+    public function test_linha_antiga_do_mesmo_cnpj_na_fila_nao_e_deste_pedido(): void
+    {
+        // CNPJ repetido (chamado #36): a fila ainda guarda a linha de um cadastro antigo, já importado.
+        DB::table('PCCLIENTFV')->insert(['CGCENT' => '11.222.333/0001-81', 'CLIENTE' => 'ANTIGO', 'OBS' => 'Horus c-antigo', 'CODCLI' => '100', 'IMPORTADO' => 2]);
+        DB::table('PCCLIENTFV')->insert(['CGCENT' => '11.222.333/0001-81', 'CLIENTE' => 'OUTRO CANAL', 'OBS' => 'cadastro pelo balcão', 'IMPORTADO' => 1]);
+        $this->fila['APROVADO'] = [$this->cliente()];
+
+        $resultado = $this->envio()->enviar();
+        $this->assertSame([1, 0], [$resultado->gravados, $resultado->jaNaFila]);
+        $this->assertSame(3, DB::table('PCCLIENTFV')->count());
+
+        // Ainda pendente: não pega o CODCLI 100 do cadastro antigo.
+        $this->retornos = [];
+        $this->fila['ENVIADO_ERP'] = [$this->cliente(['status' => 'ENVIADO_ERP', 'enviado_erp_em' => '2026-12-07T13:00:00Z'])];
+        $this->assertSame(0, $this->envio()->acompanhar()->integrados);
+        $this->assertSame([], $this->retornos);
+
+        // Rejeitado e corrigido: troca só a linha deste pedido.
+        DB::table('PCCLIENTFV')->where('OBS', 'like', 'Horus c-1%')->update(['IMPORTADO' => 3]);
+        $this->fila['APROVADO'] = [$this->cliente(['bairro' => 'Adrianópolis'])];
+        $this->assertSame(1, $this->envio()->enviar()->gravados);
+        $this->assertSame(3, DB::table('PCCLIENTFV')->count());
+        $this->assertSame('100', DB::table('PCCLIENTFV')->where('OBS', 'Horus c-antigo')->value('CODCLI'));
+    }
+
+    public function test_remove_da_fila_o_recusado_depois_do_erro(): void
+    {
+        $winthor = $this->winthor();
+        foreach (['c-1' => '11222333000181', 'c-2' => '11444777000161'] as $uuid => $doc) {
+            $winthor->gravar($winthor->valores($this->cliente(['uuid' => $uuid, 'cnpj' => $doc, 'cnpj_formatado' => null])));
+        }
+        DB::table('PCCLIENTFV')->update(['IMPORTADO' => 3]);
+        // c-2 foi reprocessado no Winthor por fora e virou cliente; c-3 nunca chegou à fila.
+        DB::table('PCCLIENTFV')->where('CGCENT', '11.444.777/0001-61')->update(['CODCLI' => '555']);
+        // Outro cadastro do mesmo CNPJ do c-1 fica.
+        DB::table('PCCLIENTFV')->insert(['CGCENT' => '11.222.333/0001-81', 'OBS' => 'Horus c-9', 'IMPORTADO' => 1]);
+        $recusado = fn (string $uuid, string $doc) => ['uuid' => $uuid, 'status' => 'RECUSADO', 'cnpj' => $doc, 'cnpj_formatado' => null, 'remover_da_fila_erp' => true, 'razao_social' => null];
+        $this->fila['REMOVER'] = [$recusado('c-1', '11222333000181'), $recusado('c-2', '11444777000161'), $recusado('c-3', '07552901001379')];
+
+        // Simulação não apaga.
+        $this->envio()->remover(simular: true);
+        $this->assertSame(3, DB::table('PCCLIENTFV')->count());
+
+        $this->retornos = [];
+        $resultado = $this->envio()->remover();
+
+        $this->assertSame([3, 1, 1], [$resultado->lidos, $resultado->removidos, $resultado->jaEraCliente]);
+        $this->assertSame(0, DB::table('PCCLIENTFV')->where('OBS', 'like', 'Horus c-1%')->count());
+        $this->assertSame(1, DB::table('PCCLIENTFV')->where('OBS', 'like', 'Horus c-2%')->count());
+        $this->assertSame(1, DB::table('PCCLIENTFV')->where('OBS', 'Horus c-9')->count());
+        $this->assertSame([
+            ['uuid' => 'c-1', 'situacao' => 'REMOVIDO'],
+            ['uuid' => 'c-2', 'situacao' => 'REMOVIDO', 'mensagens' => [['tipo' => 'ALERTA', 'texto' => 'Não tirado da fila do Winthor: já virou o cliente 555.']]],
+            ['uuid' => 'c-3', 'situacao' => 'REMOVIDO'],
+        ], $this->retornos);
     }
 }

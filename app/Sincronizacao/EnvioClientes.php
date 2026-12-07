@@ -18,6 +18,9 @@ use Throwable;
  *    faltou dado ou o Winthor recusou o dado = ERRO com a mensagem, para o gestor corrigir.
  * 2. acompanhar: clientes ENVIADO_ERP são conferidos na fila e na PCCLIENT: criado = INTEGRADO com o
  *    código do cliente (o Horus cria a loja), rejeitado = ERRO com a crítica.
+ * 3. remover: clientes que o gestor recusou depois do erro no ERP (`remover_da_fila=1`) saem da fila
+ *    do Winthor (a linha rejeitada tem dados pessoais e podia ser reprocessada fora do Horus) e
+ *    voltam REMOVIDO. Se a linha já virou cliente, não apaga e o REMOVIDO leva o aviso com o CODCLI.
  *
  * Falha do banco para a etapa, mas os retornos já apurados são enviados antes. Simulação: lê o
  * Horus e o Winthor e monta os valores, sem gravar; o retorno vai com `dry_run`.
@@ -98,6 +101,32 @@ class EnvioClientes
                     $resultado->integrados += $retorno['situacao'] === 'INTEGRADO' ? 1 : 0;
                     $retornos[] = $retorno;
                 }
+            }
+        } catch (Throwable $e) {
+            $falha = $e;
+        }
+
+        return $this->concluir($resultado, $retornos, $simular, $falha);
+    }
+
+    public function remover(bool $simular = false): ResultadoClientes
+    {
+        $resultado = new ResultadoClientes('remover');
+        $retornos = [];
+        $falha = null;
+
+        try {
+            foreach ($this->horus->ler(self::ROTA, ['remover_da_fila' => 1]) as $cliente) {
+                $resultado->lidos++;
+                $havia = $this->winthor->remover($this->winthor->chave($cliente), $simular);
+                $retorno = ['uuid' => $cliente['uuid'], 'situacao' => 'REMOVIDO'];
+                if (($havia['situacao'] ?? null) === ClientesWinthor::INTEGRADO) {
+                    $resultado->jaEraCliente++;
+                    $retorno['mensagens'] = [['tipo' => 'ALERTA', 'texto' => "Não tirado da fila do Winthor: já virou o cliente {$havia['codcli']}."]];
+                } elseif ($havia) {
+                    $resultado->removidos++;
+                }
+                $retornos[] = $retorno;
             }
         } catch (Throwable $e) {
             $falha = $e;

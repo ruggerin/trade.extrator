@@ -19,6 +19,10 @@ class ResultadoClientes
 
     public int $integrados = 0;
 
+    public int $removidos = 0;
+
+    public int $jaEraCliente = 0;
+
     /** @var list<array<string, mixed>> valores montados na simulação, para conferir */
     public array $exemplos = [];
 
@@ -34,6 +38,9 @@ class ResultadoClientes
             $partes[] = "{$this->jaNaFila} já estavam na fila";
             $partes[] = "{$this->incompletos} incompletos";
             $partes[] = "{$this->recusadosPeloErp} recusados pelo ERP";
+        } elseif ($this->etapa === 'remover') {
+            $partes[] = "{$this->removidos} tirados da fila do ERP";
+            $partes[] = "{$this->jaEraCliente} já eram cliente (não tirados)";
         } else {
             $partes[] = "{$this->integrados} integrados";
         }

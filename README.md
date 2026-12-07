@@ -395,15 +395,20 @@ de clientes da força de vendas do Winthor (`PCCLIENTFV`). Gravou = `RECEBIDO` n
 ou o Winthor recusou o dado (ORA-01400, ORA-12899...) = `ERRO` com a mensagem, só daquele cliente.
 Depois confere: com o `CODCLI` na fila (ou o cliente já criado na `PCCLIENT` com o mesmo CNPJ a
 partir do dia do envio) = `INTEGRADO`, e o Horus cria a loja com esse código; rejeitado = `ERRO`.
+Por fim tira da fila a linha dos cadastros que o gestor recusou depois do erro no ERP
+(`remover_da_fila=1`) e responde `REMOVIDO`; se a linha já virou cliente, não apaga e avisa o `CODCLI`.
 
 - **A estrutura da `PCCLIENTFV` não está confirmada.** As colunas não estão no código: ficam em
   `resources/sql/winthor/cliente-fv/` (`inserir.sql`, `situacao.sql`, `cliente-criado.sql`,
   `excluir.sql`), marcadas "A VALIDAR NO WINTHOR". Ajuste lá (ou aponte `ERP_SQL_CLIENTES` para outra
   pasta) depois do `horus:estrutura`. O cabeçalho de `inserir.sql` lista todos os valores disponíveis.
 - O que o Horus não tem vem do `.env`: `ERP_CLIENTE_PRACA_PADRAO`, `ERP_CLIENTE_ATIVIDADE_PADRAO` e
-  `ERP_CLIENTE_RCA_PADRAO` (para quem pediu sem estar ligado a um vendedor).
-- A chave na fila é o CNPJ: cliente que já está lá não é gravado de novo; o rejeitado é trocado pelo
-  corrigido. Precisa de `INSERT`/`DELETE` na `PCCLIENTFV` (`ERP_CONEXAO_CLIENTES`; sem ela, a conexão
+  `ERP_CLIENTE_RCA_PADRAO` (para quem pediu sem estar ligado a um vendedor e sem o gestor informar o
+  vendedor ao aprovar). A região sugerida no Horus não vai: no Winthor ela sai da praça do `.env`.
+- A chave na fila é o CNPJ **mais** a referência `Horus <uuid>` no começo da `OBS` (o CNPJ pode
+  repetir, chamado #36, e a fila pode ter linhas antigas do mesmo CNPJ): o pedido que já está lá não é
+  gravado de novo; o rejeitado é trocado pelo corrigido; linha de outro cadastro nunca é usada nem
+  apagada. Precisa de `INSERT`/`DELETE` na `PCCLIENTFV` (`ERP_CONEXAO_CLIENTES`; sem ela, a conexão
   dos pedidos). **Validar numa base de homologação antes de ligar.**
 
 ## Desenvolvimento

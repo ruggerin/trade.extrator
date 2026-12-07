@@ -18,8 +18,11 @@ use RuntimeException;
  * (inserir, situacao, cliente-criado, excluir), marcados "A VALIDAR NO WINTHOR", e quem implanta
  * ajusta lá. O código só monta os valores (binds) e entende a resposta normalizada da situação.
  *
- * A chave na fila é o CNPJ (:cgcent): gravar de novo não duplica (salvo depois de rejeitado, quando
- * a linha é trocada pela versão corrigida).
+ * A chave na fila é o CNPJ (:cgcent) MAIS a referência do Horus (:referencia, "Horus <uuid>", que
+ * vai no começo da OBS): o CNPJ pode repetir na empresa (chamado #36) e a fila pode ter linhas antigas
+ * do mesmo CNPJ (de outro cadastro, de outro canal, já importadas); só a linha deste pedido conta.
+ * Gravar de novo não duplica (salvo depois de rejeitado, quando a linha é trocada pela versão
+ * corrigida).
  */
 class ClientesWinthor
 {
@@ -94,17 +97,16 @@ class ClientesWinthor
         }
 
         $aprovado = filled($cliente['aprovado_em'] ?? null) ? Carbon::parse($cliente['aprovado_em']) : Carbon::now();
+        // A referência vai primeiro: o corte do tamanho da OBS nunca a apaga.
         $obs = implode(' | ', array_filter([
+            self::referencia($cliente),
             $texto('observacao'),
             filled($cliente['contato_nome'] ?? null) ? 'Contato: '.trim($cliente['contato_nome'].' '.($cliente['contato_telefone'] ?? '')) : null,
             filled($cliente['cnae'] ?? null) ? 'CNAE '.$cliente['cnae'] : null,
-            'Horus '.($cliente['uuid'] ?? ''),
         ]));
 
         return [
-            'uuid' => (string) ($cliente['uuid'] ?? ''),
-            'cgcent' => (string) ($cliente['cnpj_formatado'] ?? self::formatar($cnpj)),
-            'cnpj' => $cnpj,
+            ...$this->chave($cliente),
             'tipofj' => $texto('tipo_pessoa') ?? (strlen($cnpj) === 14 ? 'J' : 'F'),
             'cliente' => $texto('razao_social'),
             'fantasia' => $texto('fantasia') ?? $texto('razao_social'),
@@ -134,6 +136,45 @@ class ClientesWinthor
             'dtinclusao' => $aprovado->setTimezone($this->fuso)->format('Y-m-d H:i:s'),
             'importado' => 1,
         ];
+    }
+
+    /**
+     * Só o que identifica a linha deste pedido na fila (para tirar da fila um cadastro recusado, que
+     * não precisa estar completo).
+     *
+     * @param  array<string, mixed>  $cliente
+     * @return array{uuid: string, referencia: string, cgcent: string, cnpj: string}
+     */
+    public function chave(array $cliente): array
+    {
+        $cnpj = preg_replace('/\D/', '', (string) ($cliente['cnpj'] ?? ''));
+
+        return [
+            'uuid' => (string) ($cliente['uuid'] ?? ''),
+            'referencia' => self::referencia($cliente),
+            'cgcent' => (string) ($cliente['cnpj_formatado'] ?? self::formatar($cnpj)),
+            'cnpj' => $cnpj,
+        ];
+    }
+
+    /**
+     * Tira da fila a linha de um cadastro que o gestor recusou depois do erro no ERP (a linha
+     * rejeitada fica lá, com dados pessoais). Se a linha já virou cliente, não apaga: devolve a
+     * situação (INTEGRADO com o CODCLI) para o Horus avisar.
+     *
+     * @param  array<string, scalar|null>  $chave  de chave()
+     * @return array{situacao: string, codcli: ?string, mensagem: ?string}|null o que havia na fila
+     */
+    public function remover(array $chave, bool $simular = false): ?array
+    {
+        return $this->banco()->transaction(function () use ($chave, $simular) {
+            $existente = $this->situacao($chave);
+            if ($existente && $existente['situacao'] !== self::INTEGRADO && ! $simular) {
+                $this->executar('excluir', $chave, 'delete');
+            }
+
+            return $existente;
+        });
     }
 
     /**
@@ -248,6 +289,12 @@ class ClientesWinthor
     private function temSql(string $nome): bool
     {
         return is_file(rtrim($this->pastaSql, '/\\').DIRECTORY_SEPARATOR.$nome.'.sql');
+    }
+
+    /** "Horus <uuid>": o que liga a linha da fila a este pedido (vai na OBS). */
+    private static function referencia(array $cliente): string
+    {
+        return 'Horus '.($cliente['uuid'] ?? '');
     }
 
     private static function formatar(string $digitos): string
