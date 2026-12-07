@@ -5,6 +5,7 @@ namespace App\Console\Commands;
 use App\Erp\Winthor\AcompanhamentoWinthor;
 use App\Erp\Winthor\PedidosWinthor;
 use App\Horus\ClienteHorus;
+use App\Sincronizacao\AcompanhamentoIncompleto;
 use App\Sincronizacao\EnvioPedidos;
 use App\Sincronizacao\Estado;
 use Illuminate\Console\Command;
@@ -62,8 +63,10 @@ class EnviarPedidosCommand extends Command
                 }
             } catch (Throwable $e) {
                 $falhou = true;
-                $this->error("pedidos ({$etapa}): {$e->getMessage()}");
-                Log::error("[extrator] pedidos ({$etapa}) falhou", ['erro' => $e->getMessage()]);
+                // Sem a mensagem crua do driver Oracle (pode ter a conexão e a senha).
+                $mensagem = $e instanceof AcompanhamentoIncompleto ? $e->getMessage() : SincronizarCommand::semCredenciais($e->getMessage());
+                $this->error("pedidos ({$etapa}): {$mensagem}");
+                Log::error("[extrator] pedidos ({$etapa}) falhou", ['erro' => $mensagem]);
             }
         }
 

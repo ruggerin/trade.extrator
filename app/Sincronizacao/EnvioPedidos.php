@@ -2,10 +2,13 @@
 
 namespace App\Sincronizacao;
 
+use App\Console\Commands\SincronizarCommand;
 use App\Erp\Winthor\AcompanhamentoWinthor;
 use App\Erp\Winthor\PedidoIncompleto;
 use App\Erp\Winthor\PedidosWinthor;
 use App\Horus\ClienteHorus;
+use Carbon\Carbon;
+use Illuminate\Database\QueryException;
 use Throwable;
 
 /**
@@ -25,6 +28,7 @@ use Throwable;
  * 3. acompanhamento (docs/141, só com ERP_PEDIDOS_ACOMPANHAMENTO): pedidos IMPORTADO recentes têm
  *    as críticas e as faltas/cortes por item lidos do Winthor e enviados em
  *    `PUT /pedidos-venda/acompanhamento` (idempotente: o Horus devolve `unchanged` no reenvio).
+ *    Pedido faturado/cancelado sai da leitura só depois de concluído (ver ESTADO_CONCLUIDOS).
  *
  * Simulação: lê o Horus e o Winthor e monta as linhas, sem gravar no Winthor; o retorno vai com
  * `dry_run`, então o Horus valida e nada muda.
@@ -45,6 +49,17 @@ class EnvioPedidos
      * a etapa acompanhar manda a posição F antes desta etapa rodar, e o faturado só sai com F.
      */
     private const HORAS_DEPOIS_DA_POSICAO_FINAL = 24;
+
+    /**
+     * Pedidos finais já concluídos no acompanhamento (uuid => quando), na pasta de estado. Um pedido
+     * final só deixa de ser lido depois de uma leitura bem-sucedida, aceita pelo Horus, feita depois
+     * das HORAS_DEPOIS_DA_POSICAO_FINAL. Assim o pedido que já estava em F quando a etapa foi ligada,
+     * ou cuja leitura falhou por dias, ainda recebe o faturado e a NF (dentro dos N dias).
+     */
+    private const ESTADO_CONCLUIDOS = 'pedidos-venda-acompanhamento-concluidos';
+
+    /** Falhas seguidas de consulta no Winthor que encerram a etapa (coluna que não existe etc.). */
+    private const FALHAS_SEGUIDAS = 5;
 
     public function __construct(
         private readonly ClienteHorus $horus,
@@ -125,6 +140,11 @@ class EnvioPedidos
     /**
      * Críticas e faltas/cortes dos pedidos IMPORTADO dos últimos N dias (docs/141). O que não tem
      * novidade nenhuma no Winthor não vai; o resto vai sempre (a API compara e devolve unchanged).
+     *
+     * Erro de consulta num pedido (as consultas ainda "A VALIDAR NO WINTHOR") não para os outros: o
+     * pedido fica para a próxima execução e a etapa termina com a falha resumida (só o código ORA-,
+     * sem a mensagem do driver). FALHAS_SEGUIDAS erros seguidos encerram a leitura (a consulta está
+     * errada para todos).
      */
     public function acompanhamento(bool $simular = false): ResultadoPedidos
     {
@@ -135,6 +155,11 @@ class EnvioPedidos
         $itens = [];
         $falha = null;
         $limiteFinal = now()->subHours(self::HORAS_DEPOIS_DA_POSICAO_FINAL);
+        $concluidos = $this->estado->retrato(self::ESTADO_CONCLUIDOS);
+        $paraConcluir = [];
+        $falhas = 0;
+        $seguidas = 0;
+        $primeiroErro = null;
 
         try {
             $desde = now()->subDays($this->diasAcompanhando)->toDateString();
@@ -143,16 +168,27 @@ class EnvioPedidos
                     continue;
                 }
                 $final = in_array($pedido['posicao_erp'] ?? null, self::POSICOES_FINAIS, true);
-                $posicaoEm = filled($pedido['posicao_erp_em'] ?? null) ? \Carbon\Carbon::parse($pedido['posicao_erp_em']) : null;
-                if ($final && $posicaoEm && $posicaoEm->lt($limiteFinal)) {
+                if ($final && isset($concluidos[$pedido['uuid']])) {
                     continue;
                 }
                 $resultado->lidos++;
-                $item = AcompanhamentoWinthor::payload(
-                    $pedido,
-                    $this->acompanhamento->ler((string) $pedido['numero_pedido_erp']),
-                    $this->naFila($pedido),
-                );
+                try {
+                    $winthor = $this->acompanhamento->ler((string) $pedido['numero_pedido_erp']);
+                    $seguidas = 0;
+                } catch (QueryException $e) {
+                    $falhas++;
+                    $primeiroErro ??= SincronizarCommand::semCredenciais($e->getMessage());
+                    if (++$seguidas >= self::FALHAS_SEGUIDAS) {
+                        break;
+                    }
+
+                    continue;
+                }
+                $item = AcompanhamentoWinthor::payload($pedido, $winthor, $this->naFila($pedido));
+                $posicaoEm = filled($pedido['posicao_erp_em'] ?? null) ? Carbon::parse($pedido['posicao_erp_em']) : null;
+                if ($final && (! $posicaoEm || $posicaoEm->lt($limiteFinal))) {
+                    $paraConcluir[$pedido['uuid']] = true;
+                }
                 if ($item) {
                     $itens[] = $item;
                     if ($simular && count($resultado->exemplos) < 1) {
@@ -164,23 +200,59 @@ class EnvioPedidos
             $falha = $e;
         }
 
+        $enviado = true;
+        $recusados = [];
         if ($itens) {
             try {
                 $quando = now();
                 $resultado->retorno = $this->horus->enviar('pedidos-venda/acompanhamento', $itens, self::LOTE_ACOMPANHAMENTO, $simular,
-                    aoRecusar: $simular ? null : fn (array $recusados) => $this->estado->registrarRecusados('pedidos-venda/acompanhamento', $recusados, $quando));
+                    aoRecusar: $simular ? null : function (array $lote) use ($quando, &$recusados) {
+                        foreach ($lote as $r) {
+                            $recusados[(string) ($r['item']['uuid'] ?? '')] = true;
+                        }
+                        $this->estado->registrarRecusados('pedidos-venda/acompanhamento', $lote, $quando);
+                    });
             } catch (Throwable $e) {
+                $enviado = false;
                 if (! $falha) {
                     throw $e;
                 }
                 report($e);
             }
         }
+        if (! $simular && $enviado) {
+            $this->concluirFinais($concluidos, array_diff_key($paraConcluir, $recusados));
+        }
         if ($falha) {
             throw $falha;
         }
+        if ($falhas) {
+            throw new AcompanhamentoIncompleto("{$falhas} pedido(s) sem leitura no Winthor (ficam para a próxima execução): {$primeiroErro}");
+        }
 
         return $resultado;
+    }
+
+    /**
+     * Grava os pedidos finais concluídos e tira os mais antigos que os N dias acompanhados (já
+     * saíram da leitura de qualquer jeito).
+     *
+     * @param  array<string, string>  $concluidos
+     * @param  array<string, true>  $novos
+     */
+    private function concluirFinais(array $concluidos, array $novos): void
+    {
+        $limite = now()->subDays($this->diasAcompanhando + 1);
+        $antes = count($concluidos);
+        $concluidos = array_filter($concluidos, fn ($quando) => Carbon::parse($quando)->gte($limite));
+        if (! $novos && count($concluidos) === $antes) {
+            return;
+        }
+        $agora = now()->toIso8601String();
+        foreach (array_keys($novos) as $uuid) {
+            $concluidos[$uuid] = $agora;
+        }
+        $this->estado->gravarRetrato(self::ESTADO_CONCLUIDOS, $concluidos);
     }
 
     /** @return array{importado: int, numped: ?string, observacao: ?string}|null */

@@ -373,6 +373,10 @@ a posição da `PCPEDC` vai ao Horus quando muda.
   O motivo do corte pela tabela de cortes (`motivos-corte.sql`) só roda com
   `ERP_PEDIDOS_MOTIVOS_CORTE=true`; se a tabela não existir, registra o código `ORA-` e segue.
   Ligar só depois da API do Horus com a rota nova, e conferir antes com `--simular`.
+  Pedido faturado/cancelado sai da leitura só depois de uma leitura aceita pelo Horus passadas
+  24 h da posição final (marca em `retrato-pedidos-venda-acompanhamento-concluidos.json` na pasta
+  de estado); ao ligar, os já faturados dos últimos N dias são lidos uma vez. Erro de consulta num
+  pedido não para os outros e vai para o log só com o código `ORA-`.
 
 ## Desenvolvimento
 

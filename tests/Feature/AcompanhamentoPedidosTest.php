@@ -5,8 +5,10 @@ namespace Tests\Feature;
 use App\Erp\Winthor\AcompanhamentoWinthor;
 use App\Erp\Winthor\PedidosWinthor;
 use App\Horus\ClienteHorus;
+use App\Sincronizacao\AcompanhamentoIncompleto;
 use App\Sincronizacao\EnvioPedidos;
 use App\Sincronizacao\Estado;
+use Illuminate\Database\QueryException;
 use Illuminate\Http\Client\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
@@ -26,9 +28,16 @@ class AcompanhamentoPedidosTest extends TestCase
     /** @var list<array{rota: string, items: list<array<string, mixed>>}> */
     private array $envios = [];
 
+    /** Pasta de estado compartilhada entre as execuções de um teste (pedidos finais concluídos). */
+    private string $pastaEstado;
+
+    /** @var list<array<string, mixed>> resultados que o Horus devolve no próximo PUT */
+    private array $resultadosDoPut = [];
+
     protected function setUp(): void
     {
         parent::setUp();
+        $this->pastaEstado = sys_get_temp_dir().DIRECTORY_SEPARATOR.'extrator-acomp-'.uniqid();
 
         Schema::create('PCPEDCFV', function ($t) {
             foreach (['NUMPEDRCA', 'CGCCLI', 'NUMPED', 'OBSERVACAO_PC'] as $c) {
@@ -54,7 +63,7 @@ class AcompanhamentoPedidosTest extends TestCase
             if ($r->method() === 'PUT') {
                 $this->envios[] = ['rota' => (string) parse_url($r->url(), PHP_URL_PATH), 'items' => $r['items']];
 
-                return Http::response(['total' => count($r['items']), 'results' => []]);
+                return Http::response(['total' => count($r['items']), 'results' => $this->resultadosDoPut]);
             }
             parse_str((string) parse_url($r->url(), PHP_URL_QUERY), $q);
 
@@ -62,14 +71,14 @@ class AcompanhamentoPedidosTest extends TestCase
         });
     }
 
-    private function envio(bool $ligado = true, bool $motivos = false): EnvioPedidos
+    private function envio(bool $ligado = true, bool $motivos = false, ?AcompanhamentoWinthor $winthor = null): EnvioPedidos
     {
         return new EnvioPedidos(
             new ClienteHorus('https://horus.teste/api/integracao/v1', 't', 10, [1], fn () => null),
             new PedidosWinthor('sqlite', '1', 'America/Manaus'),
-            new Estado(sys_get_temp_dir().DIRECTORY_SEPARATOR.'extrator-acomp-'.uniqid()),
+            new Estado($this->pastaEstado),
             30,
-            $ligado ? new AcompanhamentoWinthor('sqlite', base_path('resources/sql/winthor/pedidos-venda'), $motivos) : null,
+            $ligado ? ($winthor ?? new AcompanhamentoWinthor('sqlite', base_path('resources/sql/winthor/pedidos-venda'), $motivos)) : null,
         );
     }
 
@@ -78,7 +87,7 @@ class AcompanhamentoPedidosTest extends TestCase
         $this->importados = [
             ['uuid' => 'u-1', 'numero' => 1042, 'loja_cnpj' => '11222333000181', 'numero_pedido_erp' => '900', 'posicao_erp' => 'L', 'posicao_erp_em' => now()->subHours(3)->toIso8601ZuluString(),
                 'itens' => [['codigo_externo_produto' => '35041', 'quantidade' => 12], ['codigo_externo_produto' => '35042', 'quantidade' => 6]]],
-            // Faturado há dias: não é lido de novo.
+            // Faturado há dias (já estava em F quando a etapa foi ligada): lido uma vez e concluído.
             ['uuid' => 'u-2', 'numero' => 1043, 'loja_cnpj' => '11222333000181', 'numero_pedido_erp' => '901', 'posicao_erp' => 'F', 'posicao_erp_em' => now()->subDays(3)->toIso8601ZuluString(),
                 'itens' => [['codigo_externo_produto' => '35041', 'quantidade' => 1]]],
             // Sem nada no Winthor: não vai.
@@ -100,6 +109,9 @@ class AcompanhamentoPedidosTest extends TestCase
     public function test_le_o_winthor_e_manda_criticas_e_cortes_igual_a_cada_execucao(): void
     {
         $this->cenario();
+
+        // Concluído numa execução anterior: o faturado antigo (u-2) não é lido.
+        (new Estado($this->pastaEstado))->gravarRetrato('pedidos-venda-acompanhamento-concluidos', ['u-2' => now()->toIso8601String()]);
 
         $resultado = $this->envio()->acompanhamento();
 
@@ -162,5 +174,63 @@ class AcompanhamentoPedidosTest extends TestCase
 
         $this->assertSame('u-1', $resultado->exemplos[0]['uuid']);
         Http::assertSent(fn (Request $r) => $r->method() === 'PUT' && str_contains($r->url(), 'acompanhamento?dry_run=1'));
+    }
+    /**
+     * Pedido que já estava em F há mais de 24h quando a etapa foi ligada (ou cuja leitura falhou
+     * por dias) ainda recebe o faturado: é lido até uma leitura aceita pelo Horus, e só então sai.
+     */
+    public function test_final_antigo_e_lido_ate_ser_concluido(): void
+    {
+        $this->cenario();
+
+        // Primeira execução: o Horus recusa u-2. Não conclui.
+        $this->resultadosDoPut = [['item' => 2, 'result' => 'error', 'codigo_externo' => 'u-2', 'message' => 'Fora do ar.']];
+        $this->assertSame(3, $this->envio()->acompanhamento()->lidos);
+        $this->assertSame(['u-1', 'u-2'], array_column($this->envios[0]['items'], 'uuid'));
+        $this->assertSame('88002', $this->envios[0]['items'][1]['itens'][0]['numero_nf']);
+
+        // Segunda: aceito, conclui.
+        $this->resultadosDoPut = [];
+        $this->assertSame(3, $this->envio()->acompanhamento()->lidos);
+
+        // Terceira: u-2 não é mais lido; u-1 (L) segue.
+        $this->assertSame(2, $this->envio()->acompanhamento()->lidos);
+        $this->assertSame(['u-1'], array_column($this->envios[2]['items'], 'uuid'));
+    }
+
+    /**
+     * Erro de consulta num pedido (coluna "A VALIDAR" que não existe) não para os outros, o final
+     * que falhou não é concluído e a falha sobe só com o código ORA-.
+     */
+    public function test_falha_de_consulta_num_pedido_segue_com_os_outros_sem_a_mensagem_do_driver(): void
+    {
+        $this->cenario();
+        $winthor = new class('sqlite', base_path('resources/sql/winthor/pedidos-venda')) extends AcompanhamentoWinthor
+        {
+            public function ler(string $numped): array
+            {
+                if ($numped === '901') {
+                    throw new QueryException('oracle', 'SELECT ...', [], new \Exception('ORA-00904: "QTFALTA": invalid identifier (DESCRIPTION=(ADDRESS=(HOST=10.0.0.1)) senha=segredo)'));
+                }
+
+                return parent::ler($numped);
+            }
+        };
+
+        try {
+            $this->envio(winthor: $winthor)->acompanhamento();
+            $this->fail('Devia subir a falha da leitura.');
+        } catch (AcompanhamentoIncompleto $e) {
+            $this->assertStringContainsString('1 pedido(s) sem leitura no Winthor', $e->getMessage());
+            $this->assertStringContainsString('ORA-00904', $e->getMessage());
+            $this->assertStringNotContainsString('segredo', $e->getMessage());
+            $this->assertStringNotContainsString('DESCRIPTION', $e->getMessage());
+        }
+        // u-1 foi lido e enviado mesmo com a falha em u-2 (que vem depois).
+        $this->assertSame(['u-1'], array_column($this->envios[0]['items'], 'uuid'));
+
+        // u-2 não foi concluído: na próxima execução, com a consulta certa, é lido.
+        $this->envio()->acompanhamento();
+        $this->assertSame(['u-1', 'u-2'], array_column($this->envios[1]['items'], 'uuid'));
     }
 }

@@ -21,7 +21,9 @@ use RuntimeException;
  * - pedido = a quantidade do item no Horus (é a mesma que foi gravada na PCPEDIFV);
  * - atendido = soma de PCPEDI.QT do produto; cortado = pedido − atendido (nunca negativo);
  * - faturado = atendido quando PCPEDC.POSICAO = 'F' (senão vazio), com NUMNOTA e DTFAT;
- * - produto que não aparece na PCPEDI = cortado inteiro ("Não entrou no pedido do Winthor");
+ * - produto que não aparece na PCPEDI = cortado inteiro ("Não entrou no pedido do Winthor").
+ *   Só o NUMPED da fila é lido: pedido desmembrado em outro NUMPED aparece como corte falso
+ *   (docs/141 §7). Se o item reaparecer, a API corrige e registra "corte desfeito";
  * - motivo: da consulta de motivos (desligada por padrão), senão CORTE = 'S' / QTFALTA > 0;
  * - críticas: PCPEDCFV.OBSERVACAO_PC (o texto que o Winthor deixa na fila) e o bloqueio ou o
  *   cancelamento da PCPEDC.
@@ -131,8 +133,9 @@ class AcompanhamentoWinthor
      */
     private static function itens(array $doHorus, array $linhas, array $motivos): array
     {
-        // Sem linha nenhuma na PCPEDI (pedido não achado, desmembrado...): não dá para dizer que
-        // tudo foi cortado. Nada vai.
+        // Sem linha nenhuma na PCPEDI (pedido não achado...): não dá para dizer que tudo foi
+        // cortado. Nada vai. Com alguma linha, o produto que falta vira corte, inclusive quando foi
+        // para outro NUMPED (desmembramento, docs/141 §7: limitação conhecida).
         if (! $linhas) {
             return [];
         }
