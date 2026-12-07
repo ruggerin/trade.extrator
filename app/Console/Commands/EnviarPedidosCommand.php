@@ -2,6 +2,7 @@
 
 namespace App\Console\Commands;
 
+use App\Erp\Winthor\AcompanhamentoWinthor;
 use App\Erp\Winthor\PedidosWinthor;
 use App\Horus\ClienteHorus;
 use App\Sincronizacao\EnvioPedidos;
@@ -17,6 +18,9 @@ use Throwable;
  * Desligado até `ERP_GRAVAR_PEDIDOS=true`, que só se liga com um usuário Oracle com INSERT na
  * PCPEDCFV/PCPEDIFV e depois de homologar. `--simular` funciona desligado: monta as linhas e mostra
  * a primeira, sem gravar no Winthor, e o retorno vai ao Horus com dry_run.
+ *
+ * Com `ERP_PEDIDOS_ACOMPANHAMENTO=true`, uma terceira etapa manda as críticas e as faltas/cortes
+ * por item dos pedidos importados (docs/141).
  */
 class EnviarPedidosCommand extends Command
 {
@@ -34,8 +38,10 @@ class EnviarPedidosCommand extends Command
         }
 
         try {
+            $acompanhamento = config('extrator.pedidos_venda.acompanhamento');
             $envio = new EnvioPedidos(ClienteHorus::daConfiguracao(), PedidosWinthor::daConfiguracao(), Estado::daConfiguracao(),
-                (int) config('extrator.pedidos_venda.acompanhar_dias'));
+                (int) config('extrator.pedidos_venda.acompanhar_dias'),
+                $acompanhamento ? AcompanhamentoWinthor::daConfiguracao() : null);
         } catch (Throwable $e) {
             $this->error($e->getMessage());
 
@@ -43,7 +49,7 @@ class EnviarPedidosCommand extends Command
         }
 
         $falhou = false;
-        foreach (['enviar', 'acompanhar'] as $etapa) {
+        foreach (array_filter(['enviar', 'acompanhar', $acompanhamento ? 'acompanhamento' : null]) as $etapa) {
             try {
                 $resultado = $envio->{$etapa}($simular);
                 $this->info($resultado->resumo());

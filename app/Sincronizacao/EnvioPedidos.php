@@ -2,6 +2,7 @@
 
 namespace App\Sincronizacao;
 
+use App\Erp\Winthor\AcompanhamentoWinthor;
 use App\Erp\Winthor\PedidoIncompleto;
 use App\Erp\Winthor\PedidosWinthor;
 use App\Horus\ClienteHorus;
@@ -21,6 +22,10 @@ use Throwable;
  * mas os retornos já apurados são enviados antes: o que foi gravado no Winthor não fica sem
  * RECEBIDO. Se o RECEBIDO se perder, a próxima execução acha o pedido na fila e manda de novo.
  *
+ * 3. acompanhamento (docs/141, só com ERP_PEDIDOS_ACOMPANHAMENTO): pedidos IMPORTADO recentes têm
+ *    as críticas e as faltas/cortes por item lidos do Winthor e enviados em
+ *    `PUT /pedidos-venda/acompanhamento` (idempotente: o Horus devolve `unchanged` no reenvio).
+ *
  * Simulação: lê o Horus e o Winthor e monta as linhas, sem gravar no Winthor; o retorno vai com
  * `dry_run`, então o Horus valida e nada muda.
  */
@@ -32,11 +37,21 @@ class EnvioPedidos
     /** Posições finais: pedido faturado ou cancelado não muda mais. */
     private const POSICOES_FINAIS = ['F', 'C'];
 
+    /** Pedidos por chamada do PUT /pedidos-venda/acompanhamento (limite da API). */
+    private const LOTE_ACOMPANHAMENTO = 100;
+
+    /**
+     * Pedido em posição final (F/C) ainda é lido por este tempo depois da última mudança de posição:
+     * a etapa acompanhar manda a posição F antes desta etapa rodar, e o faturado só sai com F.
+     */
+    private const HORAS_DEPOIS_DA_POSICAO_FINAL = 24;
+
     public function __construct(
         private readonly ClienteHorus $horus,
         private readonly PedidosWinthor $winthor,
         private readonly Estado $estado,
         private readonly int $diasAcompanhando = 30,
+        private readonly ?AcompanhamentoWinthor $acompanhamento = null,
     ) {}
 
     public function enviar(bool $simular = false): ResultadoPedidos
@@ -105,6 +120,67 @@ class EnvioPedidos
         }
 
         return $this->concluir($resultado, $retornos, $simular, $falha);
+    }
+
+    /**
+     * Críticas e faltas/cortes dos pedidos IMPORTADO dos últimos N dias (docs/141). O que não tem
+     * novidade nenhuma no Winthor não vai; o resto vai sempre (a API compara e devolve unchanged).
+     */
+    public function acompanhamento(bool $simular = false): ResultadoPedidos
+    {
+        $resultado = new ResultadoPedidos('acompanhamento');
+        if (! $this->acompanhamento) {
+            return $resultado;
+        }
+        $itens = [];
+        $falha = null;
+        $limiteFinal = now()->subHours(self::HORAS_DEPOIS_DA_POSICAO_FINAL);
+
+        try {
+            $desde = now()->subDays($this->diasAcompanhando)->toDateString();
+            foreach ($this->horus->ler('pedidos-venda', ['status_integracao' => 'IMPORTADO', 'from' => $desde]) as $pedido) {
+                if (blank($pedido['numero_pedido_erp'] ?? null)) {
+                    continue;
+                }
+                $final = in_array($pedido['posicao_erp'] ?? null, self::POSICOES_FINAIS, true);
+                $posicaoEm = filled($pedido['posicao_erp_em'] ?? null) ? \Carbon\Carbon::parse($pedido['posicao_erp_em']) : null;
+                if ($final && $posicaoEm && $posicaoEm->lt($limiteFinal)) {
+                    continue;
+                }
+                $resultado->lidos++;
+                $item = AcompanhamentoWinthor::payload(
+                    $pedido,
+                    $this->acompanhamento->ler((string) $pedido['numero_pedido_erp']),
+                    $this->naFila($pedido),
+                );
+                if ($item) {
+                    $itens[] = $item;
+                    if ($simular && count($resultado->exemplos) < 1) {
+                        $resultado->exemplos[] = $item;
+                    }
+                }
+            }
+        } catch (Throwable $e) {
+            $falha = $e;
+        }
+
+        if ($itens) {
+            try {
+                $quando = now();
+                $resultado->retorno = $this->horus->enviar('pedidos-venda/acompanhamento', $itens, self::LOTE_ACOMPANHAMENTO, $simular,
+                    aoRecusar: $simular ? null : fn (array $recusados) => $this->estado->registrarRecusados('pedidos-venda/acompanhamento', $recusados, $quando));
+            } catch (Throwable $e) {
+                if (! $falha) {
+                    throw $e;
+                }
+                report($e);
+            }
+        }
+        if ($falha) {
+            throw $falha;
+        }
+
+        return $resultado;
     }
 
     /** @return array{importado: int, numped: ?string, observacao: ?string}|null */

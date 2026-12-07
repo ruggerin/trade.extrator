@@ -76,6 +76,13 @@ return [
         // PCPEDCFV.IMPORTADO que, com NUMPED, quer dizer "importado" (chamado #40). Via Certa: 4
         // (padrão). Boa Mesa: a rotina deixa 2 com NUMPED e nunca grava 4, então "2,4".
         'importado_ok' => env('ERP_FILA_IMPORTADO_OK', '4'),
+        // Críticas e faltas/cortes por item para o Horus (docs/141), na mesma execução do
+        // horus:enviar-pedidos. Desligado = como antes. Precisa da API com
+        // PUT /pedidos-venda/acompanhamento (subir a API antes de ligar).
+        'acompanhamento' => (bool) env('ERP_PEDIDOS_ACOMPANHAMENTO', false),
+        // Motivo do corte pela consulta pedidos-venda/motivos-corte.sql, "A VALIDAR NO WINTHOR".
+        // Desligado = o motivo sai só de PCPEDI.CORTE/QTFALTA.
+        'acompanhamento_motivos' => (bool) env('ERP_PEDIDOS_MOTIVOS_CORTE', false),
     ],
 
     // Limite de memória do `horus:sincronizar` (chamado #35): a carga inteira não cabe nos 128 MB

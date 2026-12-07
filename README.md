@@ -364,6 +364,15 @@ a posição da `PCPEDC` vai ao Horus quando muda.
   pedido que já está na fila não é gravado de novo. O rejeitado é trocado pelo corrigido.
 - Precisa de um usuário Oracle com `INSERT` na `PCPEDCFV`/`PCPEDIFV` (`ERP_CONEXAO_PEDIDOS` se for
   outra conexão). **Homologar antes de ligar; nunca testar gravação numa base de produção.**
+- **Críticas e faltas/cortes** (docs/141 do Horus, `ERP_PEDIDOS_ACOMPANHAMENTO=true`, padrão
+  desligado): terceira etapa do mesmo comando. Para os pedidos `IMPORTADO` dos últimos
+  `ERP_PEDIDOS_ACOMPANHAR_DIAS` dias, lê `PCPEDI` (atendido, corte, falta), `PCPEDC` (bloqueio,
+  cancelamento, NF) e o `OBSERVACAO_PC` da fila, e manda em `PUT /pedidos-venda/acompanhamento`
+  (o Horus devolve `unchanged` no reenvio). As consultas ficam em
+  `resources/sql/winthor/pedidos-venda/`, com o que falta conferir marcado "A VALIDAR NO WINTHOR".
+  O motivo do corte pela tabela de cortes (`motivos-corte.sql`) só roda com
+  `ERP_PEDIDOS_MOTIVOS_CORTE=true`; se a tabela não existir, registra o código `ORA-` e segue.
+  Ligar só depois da API do Horus com a rota nova, e conferir antes com `--simular`.
 
 ## Desenvolvimento
 
