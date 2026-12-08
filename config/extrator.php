@@ -83,6 +83,20 @@ return [
         // Motivo do corte pela consulta pedidos-venda/motivos-corte.sql, "A VALIDAR NO WINTHOR".
         // Desligado = o motivo sai só de PCPEDI.CORTE/QTFALTA.
         'acompanhamento_motivos' => (bool) env('ERP_PEDIDOS_MOTIVOS_CORTE', false),
+        // Processar a fila (tarefa #529): chama a importação do Winthor para os pedidos do Horus
+        // parados em IMPORTADO = 1, porque na Boa Mesa ninguém importa a fila sozinho (o job da
+        // Máxima só pega os pedidos dela). desligado (padrão) | automatico (a cada
+        // horus:enviar-pedidos) | manual (só horus:processar-pedidos e o painel).
+        'processar' => env('ERP_PEDIDOS_PROCESSAR', 'desligado'),
+        // Minutos na fila antes de processar: deixa a rotina do Winthor agir primeiro, se rodar.
+        'processar_carencia_min' => (int) env('ERP_PEDIDOS_PROCESSAR_CARENCIA_MIN', 2),
+        // Pedidos processados por execução (cada um leva alguns segundos no Winthor).
+        'processar_lote' => (int) env('ERP_PEDIDOS_PROCESSAR_LOTE', 20),
+        // Tentativas automáticas sem resultado antes de desistir (o painel e --forcar ignoram).
+        'processar_tentativas' => (int) env('ERP_PEDIDOS_PROCESSAR_TENTATIVAS', 3),
+        // Procedure de importação da fila PCPEDCFV e a filial passada a ela (a mesma que a Máxima usa).
+        'processar_procedure' => env('ERP_PEDIDOS_PROCESSAR_PROCEDURE', 'U_C4OZGU_WI.INTEGRADORA.IMPORTARPEDIDO'),
+        'processar_filial' => env('ERP_PEDIDOS_PROCESSAR_FILIAL', '99'),
     ],
 
     /*
