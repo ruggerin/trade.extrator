@@ -3,6 +3,7 @@
 namespace App\Providers;
 
 use App\Erp\FonteErp;
+use App\Erp\Winthor\MetasWinthor;
 use App\Erp\Winthor\WinthorFonte;
 use App\Painel\RegistroExecucoes;
 use App\Services\Mcp\CatalogoMcp;
@@ -18,6 +19,8 @@ class AppServiceProvider extends ServiceProvider
     {
         // Winthor no primeiro cliente; outro ERP = outra implementação de FonteErp.
         $this->app->bind(FonteErp::class, fn () => WinthorFonte::daConfiguracao());
+        // Metas do RCA no Winthor (tarefa #492): as tools metas_* gravam por aqui.
+        $this->app->bind(MetasWinthor::class, fn () => MetasWinthor::daConfiguracao());
         // MCP: um catálogo e um cache de tokens por requisição (docs/133).
         $this->app->scoped(CatalogoMcp::class);
         $this->app->scoped(TokensMcp::class);

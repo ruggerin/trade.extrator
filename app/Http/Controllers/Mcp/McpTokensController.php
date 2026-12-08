@@ -104,7 +104,7 @@ class McpTokensController extends Controller
         foreach ($this->doEnvNaoImportados() as $nome => $prefixo) {
             $this->tokens->criar([
                 'nome' => $nome,
-                'grupos' => GruposMcp::selecionaveis(),
+                'grupos' => GruposMcp::deLeitura(),
                 'tools' => null,
                 'ativo' => true,
                 'observacao' => 'Importado do .env',

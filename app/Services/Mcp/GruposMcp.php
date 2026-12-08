@@ -16,6 +16,7 @@ final class GruposMcp
         'financeiro' => 'Financeiro',
         'estoque' => 'Estoque',
         'compras' => 'Compras',
+        'metas' => 'Metas (grava no Winthor)',
         self::COMUM => 'Comum',
     ];
 
@@ -30,10 +31,22 @@ final class GruposMcp
         return isset(self::ROTULOS[$grupo]) ? $grupo : null;
     }
 
+    /**
+     * Grupos que gravam no ERP (tarefa #492). Nunca vêm por padrão: o token do .env não recebe, e o
+     * do painel só com o grupo marcado de propósito.
+     */
+    public const ESCRITA = ['metas'];
+
     /** Grupos que o token escolhe (todos menos "comum", que vem sempre). @return list<string> */
     public static function selecionaveis(): array
     {
         return array_values(array_diff(array_keys(self::ROTULOS), [self::COMUM]));
+    }
+
+    /** Os grupos só de leitura: o que o token do .env (e a importação dele no painel) recebe. @return list<string> */
+    public static function deLeitura(): array
+    {
+        return array_values(array_diff(self::selecionaveis(), self::ESCRITA));
     }
 
     /** Só os grupos conhecidos. @return list<string> */

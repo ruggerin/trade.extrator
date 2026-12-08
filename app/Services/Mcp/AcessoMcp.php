@@ -21,7 +21,10 @@ class AcessoMcp
         private readonly CatalogoMcp $catalogo,
     ) {}
 
-    /** @return array{usuario: string, grupos: list<string>, tools: ?list<string>, token: ?\App\Models\McpToken}|null */
+    /**
+     * O token do .env recebe todos os grupos de leitura; os que gravam (metas) só pelo painel.
+     *
+     * @return array{usuario: string, grupos: list<string>, tools: ?list<string>, token: ?\App\Models\McpToken}|null */
     public function identificar(?string $bearer): ?array
     {
         if ($bearer === null || $bearer === '') {
@@ -41,7 +44,7 @@ class AcessoMcp
                 continue;
             }
             if (is_scalar($valor) && (string) $valor !== '' && hash_equals((string) $valor, $bearer)) {
-                return ['usuario' => (string) $nome, 'grupos' => GruposMcp::selecionaveis(), 'tools' => null, 'token' => null];
+                return ['usuario' => (string) $nome, 'grupos' => GruposMcp::deLeitura(), 'tools' => null, 'token' => null];
             }
         }
 

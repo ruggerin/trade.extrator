@@ -30,6 +30,15 @@ return [
         'pagar_grupos_fora' => array_values(array_filter(array_map('trim', explode(',', (string) env('MCP_PAGAR_GRUPOS_FORA', ''))), 'strlen')),
     ],
 
+    // Metas do RCA no Winthor (tarefa #492): as tools metas_lancar/metas_ratear GRAVAM na PCMETA e na
+    // PCMETARCA. Desligado = só a prévia. Ligar só com a autorização da empresa (exceção à regra 1 do
+    // CLAUDE.md) e um token do painel com o grupo "metas".
+    'metas' => [
+        'gravar' => (bool) env('MCP_METAS_GRAVAR', false),
+        // PCMETA.CODIGO das metas M (na Boa Mesa, 61: o mesmo das metas que já estavam lá).
+        'codigo' => env('MCP_METAS_CODIGO', '61'),
+    ],
+
     /*
     |--------------------------------------------------------------------------
     | MCP Server Information
@@ -45,7 +54,8 @@ return [
         'version' => env('MCP_SERVER_VERSION', '1.0.0'),
         'instructions' => env('MCP_SERVER_INSTRUCTIONS', 'Servidor MCP do extrator Horus: consulta, só para leitura, o ERP Winthor da empresa '
             .'(clientes, vendas, financeiro, estoque). Para períodos relativos ("mês passado", "esta semana"), chame '
-            .'calcular_periodo antes das outras tools.'),
+            .'calcular_periodo antes das outras tools. As únicas que gravam são metas_lancar e metas_ratear (grupo Metas): '
+            .'mostre sempre a prévia à pessoa e só confirme com o ok explícito dela.'),
     ],
 
     /*
