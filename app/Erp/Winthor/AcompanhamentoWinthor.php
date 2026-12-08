@@ -26,7 +26,10 @@ use RuntimeException;
  *   (docs/141 §7). Se o item reaparecer, a API corrige e registra "corte desfeito";
  * - motivo: da consulta de motivos (desligada por padrão), senão CORTE = 'S' / QTFALTA > 0;
  * - críticas: PCPEDCFV.OBSERVACAO_PC (o texto que o Winthor deixa na fila) e o bloqueio ou o
- *   cancelamento da PCPEDC.
+ *   cancelamento da PCPEDC;
+ * - % de comissão aplicado no item (`percentual_comissao_erp`, docs/163): só com `ERP_COMISSAO`,
+ *   pela consulta comissao-itens.sql ("A VALIDAR NO WINTHOR"). Mesmo produto em mais de um NUMSEQ
+ *   com percentuais diferentes vai vazio (não se escolhe nem se soma) e vai para o log.
  */
 class AcompanhamentoWinthor
 {
@@ -36,6 +39,7 @@ class AcompanhamentoWinthor
         private readonly string $conexao,
         private readonly string $pastaSql,
         private readonly bool $motivos = false,
+        private readonly bool $comissao = false,
     ) {}
 
     public static function daConfiguracao(): self
@@ -44,6 +48,7 @@ class AcompanhamentoWinthor
             (string) config('extrator.pedidos_venda.conexao'),
             rtrim((string) config('extrator.erp.sql'), '/\\').DIRECTORY_SEPARATOR.'pedidos-venda',
             (bool) config('extrator.pedidos_venda.acompanhamento_motivos'),
+            (bool) config('extrator.erp.comissao'),
         );
     }
 
@@ -58,6 +63,7 @@ class AcompanhamentoWinthor
             'itens' => $this->consultar('itens', $numped),
             'pedido' => $this->consultar('criticas-pedido', $numped)[0] ?? null,
             'motivos' => $this->motivos ? $this->motivosDoCorte($numped) : [],
+            'comissao' => $this->comissao ? $this->comissaoDosItens($numped) : [],
         ];
     }
 
@@ -74,7 +80,7 @@ class AcompanhamentoWinthor
     {
         $cabecalho = $winthor['pedido'] ? self::minusculas($winthor['pedido']) : null;
         $criticas = self::criticas($cabecalho, $fila);
-        $itens = self::itens($pedido['itens'] ?? [], $winthor['itens'], $winthor['motivos']);
+        $itens = self::itens($pedido['itens'] ?? [], $winthor['itens'], $winthor['motivos'], $winthor['comissao'] ?? []);
 
         $corpo = ['uuid' => $pedido['uuid']];
         if ($criticas) {
@@ -129,9 +135,10 @@ class AcompanhamentoWinthor
      * @param  list<array<string, mixed>>  $doHorus
      * @param  list<array<string, mixed>>  $linhas  PCPEDI (itens.sql)
      * @param  list<array<string, mixed>>  $motivos  motivos-corte.sql
+     * @param  list<array<string, mixed>>  $comissao  comissao-itens.sql (vazio = desligado)
      * @return list<array<string, mixed>>
      */
-    private static function itens(array $doHorus, array $linhas, array $motivos): array
+    private static function itens(array $doHorus, array $linhas, array $motivos, array $comissao = []): array
     {
         // Sem linha nenhuma na PCPEDI (pedido não achado...): não dá para dizer que tudo foi
         // cortado. Nada vai. Com alguma linha, o produto que falta vira corte, inclusive quando foi
@@ -165,6 +172,8 @@ class AcompanhamentoWinthor
             }
         }
 
+        $percentuais = self::percentuaisPorProduto($comissao);
+
         $itens = [];
         foreach ($doHorus as $item) {
             $codigo = trim((string) ($item['codigo_externo_produto'] ?? ''));
@@ -195,9 +204,60 @@ class AcompanhamentoWinthor
                 'numero_nf' => $nota,
                 'data_nf' => $dataNota,
             ];
+            if (array_key_exists($codigo, $percentuais)) {
+                $itens[array_key_last($itens)]['percentual_comissao_erp'] = $percentuais[$codigo];
+            }
         }
 
         return $itens;
+    }
+
+    /**
+     * PERCOM por produto: o valor quando todas as linhas (NUMSEQ) do produto têm o mesmo; null
+     * quando diferem (primeiro, maior ou média seriam regra inventada, docs/156 §4). Fora de 0 a
+     * 100 também vai null.
+     *
+     * @param  list<array<string, mixed>>  $linhas
+     * @return array<string, float|null>
+     */
+    public static function percentuaisPorProduto(array $linhas): array
+    {
+        $porProduto = [];
+        foreach (array_map(self::minusculas(...), $linhas) as $l) {
+            $codigo = trim((string) ($l['codprod'] ?? ''));
+            if ($codigo === '' || ! isset($l['percom']) || ! is_numeric($l['percom'])) {
+                continue;
+            }
+            $porProduto[$codigo][(string) ($l['numseq'] ?? count($porProduto[$codigo] ?? []))] = round((float) $l['percom'], 4);
+        }
+        $resultado = [];
+        foreach ($porProduto as $codigo => $porSeq) {
+            $distintos = array_values(array_unique($porSeq));
+            if (count($distintos) === 1 && $distintos[0] >= 0 && $distintos[0] <= 100) {
+                $resultado[$codigo] = $distintos[0];
+
+                continue;
+            }
+            $resultado[$codigo] = null;
+            Log::info('[extrator] pedidos (acompanhamento): produto '.$codigo.' com % de comissão diferentes por NUMSEQ ('
+                .implode(', ', array_map(fn ($s, $p) => "{$s}: {$p}", array_keys($porSeq), $porSeq)).'), mandando vazio');
+        }
+
+        return $resultado;
+    }
+
+    /** @return list<array<string, mixed>> */
+    private function comissaoDosItens(string $numped): array
+    {
+        try {
+            return $this->consultar('comissao-itens', $numped);
+        } catch (QueryException|RuntimeException $e) {
+            // Consulta "A VALIDAR": coluna que não existe não derruba o acompanhamento.
+            preg_match('/ORA-\d+/', $e->getMessage(), $ora);
+            Log::warning('[extrator] pedidos (acompanhamento): consulta de comissão dos itens falhou ('.($ora[0] ?? 'consulta não encontrada').'), seguindo sem percentual');
+
+            return [];
+        }
     }
 
     /** @return list<array<string, mixed>> */

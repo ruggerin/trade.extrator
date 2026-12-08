@@ -24,7 +24,7 @@ final class Mapeador
         'valor_minimo', 'fator', 'estoque_disponivel', 'limite_credito', 'credito_disponivel', 'titulos_vencidos_valor',
         'preco_1', 'preco_2', 'preco_3', 'preco_4', 'preco_5', 'preco_6', 'preco_7', 'preco_minimo', 'valor',
         'valor_total', 'valor_lucro_total', 'quantidade', 'preco_unitario', 'subtotal', 'custo_unitario', 'valor_lucro',
-        'valor_previsto', 'quantidade_prevista',
+        'valor_previsto', 'quantidade_prevista', 'percentual_comissao',
     ];
 
     private const INTEIROS = ['numero_checkouts', 'prazo_medio_dias', 'prazo_maximo_dias', 'coluna_preco', 'titulos_vencidos_qtd',

@@ -7,7 +7,9 @@ use App\Erp\Mapeador;
 use Carbon\Carbon;
 use Carbon\CarbonInterface;
 use Illuminate\Database\ConnectionInterface;
+use Illuminate\Database\QueryException;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Log;
 use RuntimeException;
 
 /**
@@ -23,6 +25,11 @@ use RuntimeException;
  * - `:so_revenda` — 'S' quando só vale o produto de revenda (`ERP_PRODUTOS_SO_REVENDA`), senão 'N';
  * - `:titulos_chave_transacao` — 'S' quando o código do título é NUMTRANSVENDA-PREST
  *   (`ERP_TITULOS_CHAVE_TRANSACAO`), senão 'N' (DUPLIC-PREST).
+ *
+ * Comissão prevista (`ERP_COMISSAO`, docs/163 no repositório do Horus): nas rotas `produtos` e
+ * `vendedores`, roda também `comissao/<rota>.sql` ("A VALIDAR NO WINTHOR") e acrescenta o
+ * `percentual_comissao` ao item com o mesmo `codigo_externo`. Consulta separada de propósito: se a
+ * coluna não existir na base, o cadastro segue indo, só sem o percentual.
  */
 class WinthorFonte implements FonteErp
 {
@@ -30,7 +37,11 @@ class WinthorFonte implements FonteErp
         private readonly string $pastaSql,
         private readonly string $conexao,
         private readonly array $parametros = [],
+        private readonly bool $comissao = false,
     ) {}
+
+    /** Rotas que recebem o % de comissão (consulta em `comissao/<rota>.sql`). */
+    public const ROTAS_COMISSAO = ['produtos', 'vendedores'];
 
     public static function daConfiguracao(): self
     {
@@ -44,6 +55,7 @@ class WinthorFonte implements FonteErp
                 'so_revenda' => config('extrator.erp.produtos.so_revenda') ? 'S' : 'N',
                 'titulos_chave_transacao' => config('extrator.erp.titulos_chave_transacao') ? 'S' : 'N',
             ],
+            (bool) config('extrator.erp.comissao'),
         );
     }
 
@@ -58,11 +70,60 @@ class WinthorFonte implements FonteErp
 
             return;
         }
+        $percentuais = $this->comissao && in_array($rota, self::ROTAS_COMISSAO, true) ? $this->percentuais($rota) : [];
         foreach ($linhas as $linha) {
             $item = Mapeador::item($rota, $linha);
             if ($item) {
-                yield $item;
+                yield self::comPercentual($item, $percentuais);
             }
+        }
+    }
+
+    /**
+     * Acrescenta o % de comissão ao item pelo código. Sem % para o código, o item vai como antes
+     * (campo ausente: a API não mexe no que tem).
+     *
+     * @param  array<string, mixed>  $item
+     * @param  array<string, float>  $percentuais  codigo_externo => %
+     * @return array<string, mixed>
+     */
+    public static function comPercentual(array $item, array $percentuais): array
+    {
+        $codigo = (string) ($item['codigo_externo'] ?? '');
+        if ($codigo !== '' && isset($percentuais[$codigo])) {
+            $item['percentual_comissao'] = $percentuais[$codigo];
+        }
+
+        return $item;
+    }
+
+    /**
+     * `comissao/<rota>.sql` como codigo_externo => %. Consulta que falha (coluna ou tabela que não
+     * existe) não derruba o cadastro: registra só o código ORA- (o driver põe usuário e senha na
+     * mensagem) e segue sem percentual.
+     *
+     * @return array<string, float>
+     */
+    public function percentuais(string $rota): array
+    {
+        try {
+            $sql = $this->consulta('comissao'.DIRECTORY_SEPARATOR.$rota);
+            $mapa = [];
+            foreach ($this->banco()->cursor($sql, $this->binds($sql, null)) as $linha) {
+                $l = Mapeador::item($rota, $linha);
+                if (isset($l['codigo_externo'], $l['percentual_comissao']) && $l['percentual_comissao'] >= 0 && $l['percentual_comissao'] <= 100) {
+                    $mapa[(string) $l['codigo_externo']] = (float) $l['percentual_comissao'];
+                }
+            }
+
+            return $mapa;
+        } catch (QueryException|RuntimeException $e) {
+            // Sem o arquivo (pasta de consultas própria do cliente) também segue sem percentual.
+            preg_match('/ORA-\d+/', $e->getMessage(), $ora);
+            $motivo = $e instanceof QueryException ? ($ora[0] ?? 'erro do banco') : 'consulta não encontrada';
+            Log::warning("[extrator] {$rota}: consulta de comissão falhou ({$motivo}), seguindo sem percentual");
+
+            return [];
         }
     }
 

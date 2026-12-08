@@ -41,6 +41,12 @@ return [
         // PCPREST); desligado (padrão, o de antes), DUPLIC-PREST, que repete entre filiais. Antes de
         // ligar numa empresa que já tem títulos no Horus, apagar os dela (README, "Chave dos títulos").
         'titulos_chave_transacao' => (bool) env('ERP_TITULOS_CHAVE_TRANSACAO', false),
+        // Comissão prevista do vendedor (docs/163 no repositório do Horus): manda o % de comissão do
+        // produto (comissao/produtos.sql), do vendedor (comissao/vendedores.sql) e o que o Winthor
+        // aplicou no item do pedido (pedidos-venda/comissao-itens.sql, no acompanhamento). As três
+        // consultas são "A VALIDAR NO WINTHOR". Desligado (padrão) = nada muda. Precisa da API com o
+        // campo `percentual_comissao` (subir a API antes de ligar).
+        'comissao' => (bool) env('ERP_COMISSAO', false),
     ],
 
     /*
