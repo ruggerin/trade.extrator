@@ -1,8 +1,11 @@
-{{-- Topo de todas as telas logadas. $aba: extracao | mcp.visao | mcp.tokens | mcp.tools | mcp.uso | mcp.auditoria. $info: [rótulo => valor]. --}}
+{{-- Topo de todas as telas logadas. $aba: extracao | pedidos | mcp.visao | mcp.tokens | mcp.tools | mcp.uso | mcp.auditoria. $info: [rótulo => valor]. --}}
 @php
     use App\Painel\AcessoPainel;
     $mcp = config('mcp.habilitado') && AcessoPainel::admin();
     $abas = ['extracao' => ['Extração', 'painel']];
+    if (config('extrator.pedidos_venda.gravar') && \App\Sincronizacao\RegrasProcessamento::daConfiguracao()->ligado()) {
+        $abas['pedidos'] = ['Pedidos', 'painel.pedidos'];
+    }
     if ($mcp) {
         $abas += [
             'mcp.visao' => ['MCP', 'painel.mcp'],

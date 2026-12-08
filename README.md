@@ -352,8 +352,9 @@ php artisan horus:enviar-pedidos                  # grava (só com ERP_GRAVAR_PE
 ```
 
 O caminho de volta (docs/124 §2.9 do Horus): os pedidos aprovados no Horus (`AGUARDANDO`) vão para a
-fila de força de vendas do Winthor (`PCPEDCFV`/`PCPEDIFV`, `IMPORTADO = 1`), e o Winthor importa
-sozinho. Gravou = `RECEBIDO` no Horus; faltou dado (CNPJ da loja, código do vendedor...) = `ERRO`
+fila de força de vendas do Winthor (`PCPEDCFV`/`PCPEDIFV`, `IMPORTADO = 1`), e a importação do
+Winthor (rotina 2596) transforma em pedido. Onde ela não roda sozinha, o extrator processa a fila
+(ver "Processar a fila" abaixo). Gravou = `RECEBIDO` no Horus; faltou dado (CNPJ da loja, código do vendedor...) = `ERRO`
 com a mensagem. Depois o comando confere a fila: liberado vira `IMPORTADO` com o número do pedido
 no Winthor, rejeitado vira `ERRO` com o motivo (`OBSERVACAO_PC`), excluído vira `CANCELADO_NO_ERP`, e
 a posição da `PCPEDC` vai ao Horus quando muda.
@@ -366,6 +367,12 @@ a posição da `PCPEDC` vai ao Horus quando muda.
   pedido que já está na fila não é gravado de novo. O rejeitado é trocado pelo corrigido.
 - Precisa de um usuário Oracle com `INSERT` na `PCPEDCFV`/`PCPEDIFV` (`ERP_CONEXAO_PEDIDOS` se for
   outra conexão). **Homologar antes de ligar; nunca testar gravação numa base de produção.**
+- **Excluído no Winthor**: na Boa Mesa, cancelar o pedido apaga a linha da `PCPEDC` e a fila
+  continua `IMPORTADO = 2`. Pedido `IMPORTADO` cujo número não está na `PCPEDC` em duas leituras
+  seguidas (estado em `retrato-pedidos-venda-sumidos-do-erp.json`) vai ao Horus como
+  `CANCELADO_NO_ERP`.
+- **Observações**: a observação do pedido vai para `OBS1`/`OBS2` (50 caracteres cada) e a de entrega
+  para `OBSENTREGA1..3` (75 cada); o que passar disso fica de fora.
 - **Críticas e faltas/cortes** (docs/141 do Horus, `ERP_PEDIDOS_ACOMPANHAMENTO=true`, padrão
   desligado): terceira etapa do mesmo comando. Para os pedidos `IMPORTADO` dos últimos
   `ERP_PEDIDOS_ACOMPANHAR_DIAS` dias, lê `PCPEDI` (atendido, corte, falta), `PCPEDC` (bloqueio,
@@ -379,6 +386,36 @@ a posição da `PCPEDC` vai ao Horus quando muda.
   24 h da posição final (marca em `retrato-pedidos-venda-acompanhamento-concluidos.json` na pasta
   de estado); ao ligar, os já faturados dos últimos N dias são lidos uma vez. Erro de consulta num
   pedido não para os outros e vai para o log só com o código `ORA-`.
+
+
+### Processar a fila (tarefa #529)
+
+Na Boa Mesa ninguém importa a fila sozinho para os nossos pedidos: o job da Máxima
+(`MAXSOLUCOES.PROCESSA_INTEGRADORA_PC_V2`) só pega as linhas com `DADOSPED` (pedidos do MaxPedido) e a
+rotina 2596 não roda em modo automático. Sem processar, o pedido fica `RECEBIDO` até alguém abrir a 2596.
+
+```bash
+php artisan horus:processar-pedidos --simular      # lista os parados que seriam processados
+php artisan horus:processar-pedidos                # processa (respeita carência e tentativas)
+php artisan horus:processar-pedidos --pedido=2 --forcar   # um pedido, agora
+php artisan horus:processar-pedidos --parados=15   # monitoramento: sai com erro se houver parado há 15+ min
+```
+
+- `ERP_PEDIDOS_PROCESSAR`: `desligado` (padrão), `automatico` (etapa entre enviar e acompanhar no
+  `horus:enviar-pedidos`, a cada 5 min) ou `manual` (só o comando e o painel).
+- Só processa pedido `RECEBIDO` no Horus cuja linha está com `IMPORTADO = 1`, `ORIGEMPED = 'F'` e sem
+  `DADOSPED`, na fila há mais de `ERP_PEDIDOS_PROCESSAR_CARENCIA_MIN` minutos (relógio do Oracle).
+  Até `ERP_PEDIDOS_PROCESSAR_LOTE` por execução, um por chamada.
+- A chamada: `BEGIN <procedure>(1, TRUNC(SYSDATE), TRUNC(SYSDATE), <filial>, NULL, <RCA>, <NUMPEDRCA>); END;`
+  (tipo de leitura 1 = `IMPORTADO = 1` dos últimos 365 dias por `DTINCLUSAO`). A procedure faz COMMIT
+  e, para o RCA, também importa as filas de clientes, pronta entrega e indenizações.
+- O resultado volta ao Horus na mesma execução: `IMPORTADO` com o número, ou `ERRO` com a crítica
+  (`IMPORTADO = 3`). Sem resultado (continua `1`, ou a procedure deu erro), a tentativa fica em
+  `retrato-pedidos-venda-processar-tentativas.json`; depois de `ERP_PEDIDOS_PROCESSAR_TENTATIVAS` o
+  automático para de tentar (o pedido continua `RECEBIDO`; o painel e `--forcar` ainda processam).
+- Painel: aba **Pedidos** (só com o processamento ligado) lista os parados, com idade e tentativas, e
+  tem "Processar agora" por pedido e "Processar todos" (só administrador; fica na auditoria).
+- Uma execução por vez (trava na pasta de estado): o agendador espera se o painel estiver processando.
 
 ## Cliente novo do Horus para o Winthor
 

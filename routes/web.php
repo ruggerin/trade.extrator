@@ -3,6 +3,7 @@
 use App\Http\Controllers\Mcp\McpPainelController;
 use App\Http\Controllers\Mcp\McpTokensController;
 use App\Http\Controllers\PainelController;
+use App\Http\Controllers\PedidosPainelController;
 use App\Http\Middleware\PainelLiberado;
 use Illuminate\Support\Facades\Route;
 
@@ -19,6 +20,10 @@ Route::prefix('painel')->group(function () {
         Route::get('/', [PainelController::class, 'inicio'])->name('painel');
         Route::post('destravar/{chave}', [PainelController::class, 'destravar'])->name('painel.destravar');
         Route::post('sair', [PainelController::class, 'sair'])->name('painel.sair');
+
+        // Pedidos parados na fila do Winthor (tarefa #529): só com ERP_PEDIDOS_PROCESSAR ligado.
+        Route::get('pedidos', [PedidosPainelController::class, 'index'])->name('painel.pedidos');
+        Route::post('pedidos/processar', [PedidosPainelController::class, 'processar'])->name('painel.pedidos.processar');
     });
 
     // Seção MCP (docs/133): só com MCP_HABILITADO e para administrador do painel.

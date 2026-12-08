@@ -9,9 +9,9 @@ use Illuminate\Support\Facades\DB;
 
 /**
  * Pedido de venda do Horus na fila de força de vendas do Winthor (docs/124 §2.9 no repositório do
- * Horus): cabeçalho na PCPEDCFV e itens na PCPEDIFV com IMPORTADO = 1. A rotina de importação do
- * Winthor processa a fila sozinha; ninguém grava na PCPEDC. É o que o ImportaFácil já faz nesta
- * base (C:\Projetos\inbounddoc).
+ * Horus): cabeçalho na PCPEDCFV e itens na PCPEDIFV com IMPORTADO = 1. Quem transforma a fila em
+ * pedido (PCPEDC) é a importação do Winthor (INTEGRADORA.IMPORTARPEDIDO / rotina 2596). Onde ela
+ * não roda sozinha para os nossos pedidos (Boa Mesa, tarefa #529), o extrator a chama: processar().
  *
  * A chave na fila é NUMPEDRCA + CGCCLI: NUMPEDRCA é o `numero` do pedido no Horus, igual no
  * reenvio. Por isso gravar de novo é seguro.
@@ -32,6 +32,11 @@ class PedidosWinthor
 
     public const EXCLUIDO = 9;
 
+    /** Tamanho das colunas de observação na PCPEDCFV (OBS1/OBS2 e OBSENTREGA1..4). */
+    private const TAMANHO_OBS = 50;
+
+    private const TAMANHO_OBSENTREGA = 75;
+
     /**
      * @param  list<int>  $importadoOk  IMPORTADO que, com NUMPED preenchido, quer dizer "virou pedido
      *                                  no Winthor". Na Via Certa é 4 (liberado); na Boa Mesa a rotina
@@ -42,6 +47,8 @@ class PedidosWinthor
         private readonly string $filialPadrao,
         private readonly string $fuso,
         private readonly array $importadoOk = [self::LIBERADO],
+        private readonly string $procedure = 'U_C4OZGU_WI.INTEGRADORA.IMPORTARPEDIDO',
+        private readonly string $filialImportacao = '99',
     ) {}
 
     public static function daConfiguracao(): self
@@ -51,6 +58,8 @@ class PedidosWinthor
             (string) config('extrator.erp.filial'),
             (string) config('app.timezone'),
             self::listaDeSituacoes(config('extrator.pedidos_venda.importado_ok')),
+            (string) config('extrator.pedidos_venda.processar_procedure'),
+            (string) config('extrator.pedidos_venda.processar_filial'),
         );
     }
 
@@ -135,6 +144,10 @@ class PedidosWinthor
                 $cabecalho[$coluna] = $pedido[$campo];
             }
         }
+        // Observações do vendedor: a Integradora leva OBS1/OBS2 e OBSENTREGA* para a PCPEDC, e a
+        // equipe vê no Winthor avisos como "não faturar" (tarefa #529).
+        $cabecalho += self::colunasDeTexto($pedido['observacao'] ?? null, ['OBS1', 'OBS2'], self::TAMANHO_OBS)
+            + self::colunasDeTexto($pedido['observacao_entrega'] ?? null, ['OBSENTREGA1', 'OBSENTREGA2', 'OBSENTREGA3'], self::TAMANHO_OBSENTREGA);
 
         // Quantidade e preço no Horus já são por unidade do produto; a embalagem só informa.
         $linhasItens = array_map(fn (array $item, int $i) => $chave + [
@@ -206,6 +219,80 @@ class PedidosWinthor
         $posicao = $this->banco()->table('PCPEDC')->where('NUMPED', $numped)->value('POSICAO');
 
         return filled($posicao) ? trim((string) $posicao) : null;
+    }
+
+    /**
+     * O pedido na fila, com o que decide se ele pode ser processado (tarefa #529): IMPORTADO, RCA,
+     * se veio da Máxima (DADOSPED preenchido) e há quantos minutos entrou (pelo relógio do banco:
+     * o Oracle da Boa Mesa não está no fuso do extrator). Null se não está na fila.
+     *
+     * @return array{importado: int, codusur: string, origemped: ?string, maxima: bool, idade_min: ?int}|null
+     */
+    public function paraProcessar(int $numero, string $cnpj): ?array
+    {
+        $banco = $this->banco();
+        $idade = $banco->getDriverName() === 'sqlite'
+            ? "CAST((julianday('now') - julianday(DTINCLUSAO)) * 1440 AS INTEGER)"
+            : 'FLOOR((SYSDATE - DTINCLUSAO) * 1440)';
+        $linha = $banco->table('PCPEDCFV')
+            ->where('NUMPEDRCA', $numero)->where('CGCCLI', $cnpj)
+            ->selectRaw("IMPORTADO, CODUSUR, ORIGEMPED, CASE WHEN DADOSPED IS NULL THEN 0 ELSE 1 END AS MAXIMA, {$idade} AS IDADE_MIN")
+            ->first();
+        if (! $linha) {
+            return null;
+        }
+        $linha = array_change_key_case((array) $linha, CASE_LOWER);
+
+        return [
+            'importado' => (int) $linha['importado'],
+            'codusur' => trim((string) $linha['codusur']),
+            'origemped' => filled($linha['origemped'] ?? null) ? trim((string) $linha['origemped']) : null,
+            'maxima' => (int) $linha['maxima'] === 1,
+            'idade_min' => $linha['idade_min'] !== null ? (int) $linha['idade_min'] : null,
+        ];
+    }
+
+    /**
+     * Chama a importação da fila do Winthor para um pedido (tarefa #529). É o que o job da Máxima
+     * faz para os pedidos dela (MAXSOLUCOES.PROCESSA_INTEGRADORA_PC_V2), aqui filtrado pelo RCA e
+     * pelo NUMPEDRCA: tipo de leitura 1 = IMPORTADO 1 dos últimos 365 dias por DTINCLUSAO (as datas
+     * passadas são ignoradas). A procedure faz COMMIT sozinha e, com o RCA, também importa o que
+     * estiver pendente desse RCA na fila de clientes, de pronta entrega e de indenizações (o mesmo
+     * que a Máxima dispara para todos os RCAs). Rejeitado fica IMPORTADO 3 com OBSERVACAO_PC.
+     */
+    public function processar(string $rca, int $numero): void
+    {
+        if (! preg_match('/^[A-Za-z][A-Za-z0-9_$#]*(\.[A-Za-z][A-Za-z0-9_$#]*){0,2}$/', $this->procedure)) {
+            throw new \InvalidArgumentException('ERP_PEDIDOS_PROCESSAR_PROCEDURE inválida.');
+        }
+        $this->executar(
+            "BEGIN {$this->procedure}(1, TRUNC(SYSDATE), TRUNC(SYSDATE), ?, NULL, ?, ?); END;",
+            [$this->filialImportacao, (int) $rca, $numero],
+        );
+    }
+
+    /** Separado para os testes trocarem a chamada da procedure (o SQLite não tem PL/SQL). */
+    protected function executar(string $sql, array $valores): void
+    {
+        $this->banco()->statement($sql, $valores);
+    }
+
+    /**
+     * Texto livre em colunas de tamanho fixo: sem quebras de linha, cortado em pedaços do tamanho da
+     * coluna; o que não cabe fica de fora. Vazio = nenhuma coluna (o Winthor usa o padrão).
+     *
+     * @param  list<string>  $colunas
+     * @return array<string, string>
+     */
+    public static function colunasDeTexto(mixed $texto, array $colunas, int $tamanho): array
+    {
+        $texto = trim((string) preg_replace('/\s+/u', ' ', (string) $texto));
+        if ($texto === '') {
+            return [];
+        }
+        $pedacos = array_slice(mb_str_split($texto, $tamanho), 0, count($colunas));
+
+        return array_combine(array_slice($colunas, 0, count($pedacos)), array_map('trim', $pedacos));
     }
 
     private function banco(): ConnectionInterface

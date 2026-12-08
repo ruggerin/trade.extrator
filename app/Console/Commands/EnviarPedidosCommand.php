@@ -2,12 +2,9 @@
 
 namespace App\Console\Commands;
 
-use App\Erp\Winthor\AcompanhamentoWinthor;
-use App\Erp\Winthor\PedidosWinthor;
-use App\Horus\ClienteHorus;
 use App\Sincronizacao\AcompanhamentoIncompleto;
 use App\Sincronizacao\EnvioPedidos;
-use App\Sincronizacao\Estado;
+use App\Sincronizacao\ProcessamentoOcupado;
 use Illuminate\Console\Command;
 use Illuminate\Support\Facades\Log;
 use Throwable;
@@ -22,6 +19,9 @@ use Throwable;
  *
  * Com `ERP_PEDIDOS_ACOMPANHAMENTO=true`, uma terceira etapa manda as críticas e as faltas/cortes
  * por item dos pedidos importados (docs/141).
+ *
+ * Com `ERP_PEDIDOS_PROCESSAR=automatico`, entre enviar e acompanhar os pedidos parados na fila são
+ * importados no Winthor (tarefa #529; manual: horus:processar-pedidos e o painel).
  */
 class EnviarPedidosCommand extends Command
 {
@@ -39,18 +39,19 @@ class EnviarPedidosCommand extends Command
         }
 
         try {
-            $acompanhamento = config('extrator.pedidos_venda.acompanhamento');
-            $envio = new EnvioPedidos(ClienteHorus::daConfiguracao(), PedidosWinthor::daConfiguracao(), Estado::daConfiguracao(),
-                (int) config('extrator.pedidos_venda.acompanhar_dias'),
-                $acompanhamento ? AcompanhamentoWinthor::daConfiguracao() : null);
+            $envio = EnvioPedidos::daConfiguracao();
         } catch (Throwable $e) {
             $this->error($e->getMessage());
 
             return self::FAILURE;
         }
+        $acompanhamento = (bool) config('extrator.pedidos_venda.acompanhamento');
+        // Processar vem antes de acompanhar e já manda o IMPORTADO (ou a crítica) do que importou.
+        // O pedido gravado agora espera a carência e entra na próxima execução.
+        $processar = $envio->regrasProcessamento()->automatico();
 
         $falhou = false;
-        foreach (array_filter(['enviar', 'acompanhar', $acompanhamento ? 'acompanhamento' : null]) as $etapa) {
+        foreach (array_filter(['enviar', $processar ? 'processar' : null, 'acompanhar', $acompanhamento ? 'acompanhamento' : null]) as $etapa) {
             try {
                 $resultado = $envio->{$etapa}($simular);
                 $this->info($resultado->resumo());
@@ -61,6 +62,13 @@ class EnviarPedidosCommand extends Command
                 foreach (array_slice($resultado->retorno?->recusados ?? [], 0, 5) as $r) {
                     $this->warn("  {$r['codigo']}: {$r['mensagem']}");
                 }
+                foreach (array_slice($resultado->erros, 0, 5) as $erro) {
+                    $this->warn("  {$erro}");
+                    Log::warning("[extrator] pedidos ({$etapa}): {$erro}");
+                }
+            } catch (ProcessamentoOcupado $e) {
+                // O painel ou o comando manual está processando: fica para a próxima execução.
+                $this->line("pedidos ({$etapa}): {$e->getMessage()}");
             } catch (Throwable $e) {
                 $falhou = true;
                 // Sem a mensagem crua do driver Oracle (pode ter a conexão e a senha).

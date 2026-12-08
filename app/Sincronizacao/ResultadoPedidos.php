@@ -15,6 +15,20 @@ class ResultadoPedidos
 
     public int $incompletos = 0;
 
+    /** Etapa processar (tarefa #529): chamados na importação e o que ficou para depois. */
+    public int $processados = 0;
+
+    public int $semResultado = 0;
+
+    public int $naCarencia = 0;
+
+    public int $desistidos = 0;
+
+    public int $adiados = 0;
+
+    /** @var list<string> erros da importação, sem credenciais, para o terminal e o painel */
+    public array $erros = [];
+
     /** @var list<array<string, mixed>> linhas montadas na simulação, para conferir */
     public array $exemplos = [];
 
@@ -29,6 +43,14 @@ class ResultadoPedidos
             $partes[] = "{$this->gravados} gravados no ERP";
             $partes[] = "{$this->jaNaFila} já estavam na fila";
             $partes[] = "{$this->incompletos} incompletos";
+        }
+        if ($this->etapa === 'processar') {
+            $partes[] = "{$this->processados} processados no ERP";
+            foreach (['semResultado' => 'sem resultado', 'naCarencia' => 'na carência', 'adiados' => 'para a próxima execução', 'desistidos' => 'sem novas tentativas'] as $campo => $rotulo) {
+                if ($this->{$campo}) {
+                    $partes[] = "{$this->{$campo}} {$rotulo}";
+                }
+            }
         }
         $partes[] = $this->retorno
             ? "{$this->retorno->total} retornos ao Horus, ".$this->retorno->totalRecusados.' recusados'

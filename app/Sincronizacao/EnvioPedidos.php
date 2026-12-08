@@ -30,6 +30,12 @@ use Throwable;
  *    `PUT /pedidos-venda/acompanhamento` (idempotente: o Horus devolve `unchanged` no reenvio).
  *    Pedido faturado/cancelado sai da leitura só depois de concluído (ver ESTADO_CONCLUIDOS).
  *
+ * 4. processar (tarefa #529, só com ERP_PEDIDOS_PROCESSAR): pedidos RECEBIDO parados na fila
+ *    (IMPORTADO = 1, sem DADOSPED da Máxima, há mais que a carência) são importados chamando a
+ *    procedure do Winthor, um por vez; o retorno (IMPORTADO com o número, ou ERRO com a crítica) vai
+ *    ao Horus na mesma execução. Sem resultado, a tentativa fica no estado e, depois de N, o
+ *    automático para de tentar (o pedido continua RECEBIDO; painel e --forcar ainda processam).
+ *
  * Simulação: lê o Horus e o Winthor e monta as linhas, sem gravar no Winthor; o retorno vai com
  * `dry_run`, então o Horus valida e nada muda.
  */
@@ -61,13 +67,43 @@ class EnvioPedidos
     /** Falhas seguidas de consulta no Winthor que encerram a etapa (coluna que não existe etc.). */
     private const FALHAS_SEGUIDAS = 5;
 
+    /** Tentativas da etapa processar sem resultado (uuid => JSON {n, em, erro}), na pasta de estado. */
+    public const ESTADO_TENTATIVAS = 'pedidos-venda-processar-tentativas';
+
+    /** Pedidos IMPORTADO que não estavam na PCPEDC na última leitura (uuid => quando). */
+    private const ESTADO_SUMIDOS = 'pedidos-venda-sumidos-do-erp';
+
+    /** Trava da etapa processar: o agendador e o painel não chamam a importação ao mesmo tempo. */
+    private const TRAVA_PROCESSAR = 'pedidos-venda-processar';
+
+    /** Tentativas mais antigas que isso saem do estado (o pedido já foi resolvido de outro jeito). */
+    private const DIAS_TENTATIVAS = 30;
+
     public function __construct(
         private readonly ClienteHorus $horus,
         private readonly PedidosWinthor $winthor,
         private readonly Estado $estado,
         private readonly int $diasAcompanhando = 30,
         private readonly ?AcompanhamentoWinthor $acompanhamento = null,
+        private readonly ?RegrasProcessamento $processamento = null,
     ) {}
+
+    /** Com a configuração do .env (o comando, o agendador e o painel montam do mesmo jeito). */
+    public static function daConfiguracao(): self
+    {
+        // O teste do painel registra um PedidosWinthor no container (o SQLite não tem a procedure).
+        $winthor = app()->bound(PedidosWinthor::class) ? app(PedidosWinthor::class) : PedidosWinthor::daConfiguracao();
+
+        return new self(ClienteHorus::daConfiguracao(), $winthor, Estado::daConfiguracao(),
+            (int) config('extrator.pedidos_venda.acompanhar_dias'),
+            config('extrator.pedidos_venda.acompanhamento') ? AcompanhamentoWinthor::daConfiguracao() : null,
+            RegrasProcessamento::daConfiguracao());
+    }
+
+    public function regrasProcessamento(): RegrasProcessamento
+    {
+        return $this->processamento ?? new RegrasProcessamento;
+    }
 
     public function enviar(bool $simular = false): ResultadoPedidos
     {
@@ -108,6 +144,8 @@ class EnvioPedidos
         $resultado = new ResultadoPedidos('acompanhar');
         $retornos = [];
         $falha = null;
+        $sumidos = $this->estado->retrato(self::ESTADO_SUMIDOS);
+        $sumidosMudou = false;
 
         try {
             foreach ($this->horus->ler('pedidos-venda', ['status_integracao' => 'RECEBIDO']) as $pedido) {
@@ -125,16 +163,168 @@ class EnvioPedidos
                     continue;
                 }
                 $resultado->lidos++;
+                $uuid = (string) $pedido['uuid'];
                 $posicao = $this->winthor->posicao((string) $pedido['numero_pedido_erp']);
-                if ($posicao !== null && $posicao !== ($pedido['posicao_erp'] ?? null)) {
-                    $retornos[] = ['uuid' => $pedido['uuid'], 'situacao' => 'POSICAO', 'posicao_erp' => $posicao];
+                if ($posicao === null) {
+                    // Excluído no Winthor: a PCPEDC perde a linha e a fila continua IMPORTADO 2 (Boa
+                    // Mesa, 08/12). Só na segunda leitura seguida sem o pedido vira CANCELADO_NO_ERP.
+                    if (isset($sumidos[$uuid])) {
+                        $retornos[] = ['uuid' => $uuid, 'situacao' => 'CANCELADO_NO_ERP', 'mensagens' => [['tipo' => 'INFO',
+                            'texto' => "Pedido {$pedido['numero_pedido_erp']} excluído do Winthor (não existe mais na PCPEDC)."]]];
+                        unset($sumidos[$uuid]);
+                    } else {
+                        $sumidos[$uuid] = now()->toIso8601String();
+                    }
+                    $sumidosMudou = true;
+
+                    continue;
+                }
+                if (isset($sumidos[$uuid])) {
+                    unset($sumidos[$uuid]);
+                    $sumidosMudou = true;
+                }
+                if ($posicao !== ($pedido['posicao_erp'] ?? null)) {
+                    $retornos[] = ['uuid' => $uuid, 'situacao' => 'POSICAO', 'posicao_erp' => $posicao];
                 }
             }
         } catch (Throwable $e) {
             $falha = $e;
         }
+        if (! $simular && $sumidosMudou) {
+            $this->estado->gravarRetrato(self::ESTADO_SUMIDOS, $sumidos);
+        }
 
         return $this->concluir($resultado, $retornos, $simular, $falha);
+    }
+
+    /**
+     * Importa no Winthor os pedidos do Horus parados na fila (tarefa #529). `$numero` limita a um
+     * pedido (NUMPEDRCA = número no Horus); `$forcar` ignora a carência e o limite de tentativas
+     * (ação de uma pessoa: painel ou comando), mas nunca o lote nem o que não é nosso.
+     */
+    public function processar(bool $simular = false, ?int $numero = null, bool $forcar = false): ResultadoPedidos
+    {
+        $resultado = new ResultadoPedidos('processar');
+        $regras = $this->regrasProcessamento();
+        if (! $regras->ligado()) {
+            return $resultado;
+        }
+        $soltar = $simular ? fn () => null : $this->estado->travar(self::TRAVA_PROCESSAR);
+        if (! $soltar) {
+            throw new ProcessamentoOcupado('Outra execução está processando a fila agora. Tente de novo em alguns segundos.');
+        }
+
+        $tentativas = $this->tentativas();
+        $mudou = false;
+        $retornos = [];
+        $falha = null;
+        $chamadas = 0;
+        try {
+            foreach ($this->paradosNaFila($numero) as ['pedido' => $pedido, 'fila' => $fila]) {
+                $uuid = (string) $pedido['uuid'];
+                $resultado->lidos++;
+                if (! $forcar && $fila['idade_min'] !== null && $fila['idade_min'] < $regras->carenciaMin) {
+                    $resultado->naCarencia++;
+
+                    continue;
+                }
+                if (! $forcar && ($tentativas[$uuid]['n'] ?? 0) >= $regras->tentativas) {
+                    $resultado->desistidos++;
+
+                    continue;
+                }
+                if ($chamadas >= $regras->lote) {
+                    $resultado->adiados++;
+
+                    continue;
+                }
+                if ($simular) {
+                    $resultado->exemplos[] = ['numero' => (int) $pedido['numero'], 'rca' => $fila['codusur'], 'na_fila_ha_min' => $fila['idade_min']];
+
+                    continue;
+                }
+
+                $chamadas++;
+                $erro = null;
+                try {
+                    $this->winthor->processar($fila['codusur'], (int) $pedido['numero']);
+                } catch (Throwable $e) {
+                    // Sem a mensagem crua do driver Oracle (pode ter a conexão e a senha).
+                    $erro = SincronizarCommand::semCredenciais($e->getMessage());
+                }
+                $depois = $this->naFila($pedido);
+                $retorno = $depois ? $this->retornoDaFila($uuid, $depois) : null;
+                if ($retorno) {
+                    $retornos[] = $retorno;
+                    $resultado->processados++;
+                    $mudou = $mudou || isset($tentativas[$uuid]);
+                    unset($tentativas[$uuid]);
+
+                    continue;
+                }
+                $resultado->semResultado++;
+                $motivo = $erro ?? 'Continua pendente na fila do Winthor depois da importação.';
+                $resultado->erros[] = "pedido {$pedido['numero']}: {$motivo}";
+                $tentativas[$uuid] = ['n' => ($tentativas[$uuid]['n'] ?? 0) + 1, 'em' => now()->toIso8601String(), 'erro' => mb_substr($motivo, 0, 300)];
+                $mudou = true;
+            }
+        } catch (Throwable $e) {
+            $falha = $e;
+        } finally {
+            if (! $simular && $mudou) {
+                $this->gravarTentativas($tentativas);
+            }
+            $soltar();
+        }
+
+        return $this->concluir($resultado, $retornos, $simular, $falha);
+    }
+
+    /**
+     * Pedidos RECEBIDO no Horus que estão na fila do Winthor esperando importação: IMPORTADO = 1,
+     * origem F e sem DADOSPED (o que a Máxima grava é dela). Com a idade na fila e as tentativas.
+     *
+     * @return \Generator<int, array{pedido: array<string, mixed>, fila: array{importado: int, codusur: string, origemped: ?string, maxima: bool, idade_min: ?int}, tentativas: ?array{n: int, em: string, erro: string}}>
+     */
+    public function paradosNaFila(?int $numero = null): \Generator
+    {
+        $tentativas = $this->tentativas();
+        foreach ($this->horus->ler('pedidos-venda', ['status_integracao' => 'RECEBIDO']) as $pedido) {
+            if (blank($pedido['numero'] ?? null) || blank($pedido['loja_cnpj'] ?? null)) {
+                continue;
+            }
+            if ($numero !== null && (int) $pedido['numero'] !== $numero) {
+                continue;
+            }
+            $fila = $this->winthor->paraProcessar((int) $pedido['numero'], (string) $pedido['loja_cnpj']);
+            if (! $fila || $fila['importado'] !== PedidosWinthor::PENDENTE || $fila['maxima'] || ($fila['origemped'] ?? 'F') !== 'F') {
+                continue;
+            }
+
+            yield ['pedido' => $pedido, 'fila' => $fila, 'tentativas' => $tentativas[(string) $pedido['uuid']] ?? null];
+        }
+    }
+
+    /** @return array<string, array{n: int, em: string, erro: string}> */
+    private function tentativas(): array
+    {
+        $tentativas = [];
+        foreach ($this->estado->retrato(self::ESTADO_TENTATIVAS) as $uuid => $dados) {
+            $dados = is_array($dados) ? $dados : json_decode((string) $dados, true);
+            if (is_array($dados) && isset($dados['n'])) {
+                $tentativas[(string) $uuid] = ['n' => (int) $dados['n'], 'em' => (string) ($dados['em'] ?? ''), 'erro' => (string) ($dados['erro'] ?? '')];
+            }
+        }
+
+        return $tentativas;
+    }
+
+    /** @param  array<string, array{n: int, em: string, erro: string}>  $tentativas */
+    private function gravarTentativas(array $tentativas): void
+    {
+        $limite = now()->subDays(self::DIAS_TENTATIVAS);
+        $tentativas = array_filter($tentativas, fn ($t) => $t['em'] === '' || Carbon::parse($t['em'])->gte($limite));
+        $this->estado->gravarRetrato(self::ESTADO_TENTATIVAS, array_map(fn ($t) => json_encode($t, JSON_UNESCAPED_UNICODE), $tentativas));
     }
 
     /**
