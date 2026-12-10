@@ -16,7 +16,7 @@ use Throwable;
  *
  *   horus:sincronizar                     as rotas do perfil (config extrator.perfis), só o que mudou
  *   horus:sincronizar lojas produtos      só essas
- *   horus:sincronizar --grupo=comercial   um grupo do config (cadastros, comercial, pedidos, equipe)
+ *   horus:sincronizar --grupo=comercial   um grupo do config (cadastros, comercial, pedidos, equipe, catalogo, mix)
  *   horus:sincronizar --completa          ignora a marca (carga inteira)
  *   horus:sincronizar --simular           dry_run: valida no Horus sem gravar nada
  *   horus:sincronizar --inativar-sumidos  confirma um sumiço grande (ver Sincronizador)
@@ -33,7 +33,7 @@ use Throwable;
 class SincronizarCommand extends Command
 {
     protected $signature = 'horus:sincronizar {rotas?* : rotas na ordem desejada; vazio = as do perfil}
-        {--grupo= : cadastros, comercial, pedidos ou equipe}
+        {--grupo= : cadastros, comercial, pedidos, equipe, catalogo ou mix}
         {--completa : manda tudo, ignorando a última extração}
         {--simular : valida no Horus sem gravar}
         {--inativar-sumidos : inativa no Horus o que sumiu do ERP mesmo quando é muita coisa}';

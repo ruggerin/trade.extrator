@@ -18,7 +18,7 @@ return [
     // - `forca_de_vendas`: cadastros, comercial, pedidos e o envio do pedido do app ao ERP;
     // - `trade`: só pedidos e entregas das lojas que já estão no Horus (faturamento da loja para o
     //   relatório Esforço × Retorno). O Horus não recebe clientes nem preços do ERP; produtos só com
-    //   `trade_catalogo` ligado.
+    //   `trade_catalogo` ligado e o mix comprado só com `trade_mix`.
     'perfil' => env('EXTRATOR_PERFIL', 'forca_de_vendas'),
 
     // Catálogo de produtos no perfil trade (Praxis #565): liga o grupo `catalogo` (departamentos,
@@ -27,6 +27,12 @@ return [
     // extrator já mandou antes (retrato em storage/app/extrator), nunca produto cadastrado à mão no
     // Horus. Desligado = comportamento de antes (o trade não manda produto).
     'trade_catalogo' => (bool) env('EXTRATOR_TRADE_CATALOGO', false),
+
+    // Mix comprado da loja no perfil trade (Praxis #566): liga o grupo `mix`, que acrescenta ao mix
+    // da loja no Horus (PUT /mix, sem `replace`) os produtos que ela comprou nos últimos
+    // `erp.mix_meses` meses, só das lojas do Horus. Nunca apaga do mix (nem o curado à mão, nem o que
+    // deixou de ser comprado). Desligado = comportamento de antes (o trade não mexe no mix).
+    'trade_mix' => (bool) env('EXTRATOR_TRADE_MIX', false),
 
     'erp' => [
         // Conexão do config/database.php com o Oracle do Winthor.
@@ -55,6 +61,9 @@ return [
         // consultas são "A VALIDAR NO WINTHOR". Desligado (padrão) = nada muda. Precisa da API com o
         // campo `percentual_comissao` (subir a API antes de ligar).
         'comissao' => (bool) env('ERP_COMISSAO', false),
+        // Janela do mix comprado (Praxis #566, rota `mix`): meses de faturamento lidos na PCPEDC
+        // (bind `:mix_meses` do mix.sql). Mínimo 1: a consulta nunca roda sem filtro de data.
+        'mix_meses' => max(1, (int) env('ERP_MIX_MESES', 6)),
     ],
 
     /*
@@ -201,6 +210,12 @@ return [
         // Rede da loja para a empresa de trade: PUT /lojas só com o código e a rede, das lojas que já
         // estão no Horus. Loja existente não exige o resto do cadastro, e o que não vem não muda.
         'lojas-rede' => ['lote' => 500, 'incremental' => false, 'chave' => ['codigo_externo'], 'endpoint' => 'lojas', 'campo_loja' => 'codigo_externo', 'so_lojas_do_horus' => true],
+        // Mix comprado da loja (Praxis #566): par loja × produto faturado nos últimos ERP_MIX_MESES
+        // meses, só das lojas do Horus. PUT /mix sem `replace` (o ClienteHorus nunca manda): a API só
+        // cria o vínculo que falta e não apaga o mix curado. Só o par novo vai (chave); SEM
+        // `sumido_inativa` de propósito: o produto que a loja deixou de comprar continua no mix (a
+        // API nem tem inativação de vínculo). O lote fica bem abaixo do limite da API (50.000 pares).
+        'mix' => ['lote' => 5000, 'incremental' => false, 'chave' => ['codigo_externo_loja', 'codigo_externo_produto'], 'so_lojas_do_horus' => true],
     ],
 
     // Grupos para o agendamento (routes/console.php).
@@ -217,12 +232,19 @@ return [
         // (preço por região, estoque, crédito): isso é da força de vendas. O produto leva o preço de
         // tabela da ERP_REGIAO, como no forca_de_vendas.
         'catalogo' => ['departamentos', 'secoes', 'marcas', 'produtos', 'embalagens'],
+        // Empresa de trade com mix comprado (EXTRATOR_TRADE_MIX, Praxis #566). O produto precisa já
+        // estar no Horus (o par com produto desconhecido é recusado e tentado de novo na próxima).
+        'mix' => ['mix'],
     ],
 
     // O que `horus:sincronizar` sem rota nem grupo roda em cada perfil. A empresa de trade nunca
     // recebe os clientes do ERP (`lojas`): rodar tudo mandaria a base inteira para o Horus.
     'perfis' => [
         'forca_de_vendas' => ['cadastros', 'comercial', 'pedidos'],
-        'trade' => (bool) env('EXTRATOR_TRADE_CATALOGO', false) ? ['pedidos', 'equipe', 'catalogo'] : ['pedidos', 'equipe'],
+        'trade' => array_merge(
+            ['pedidos', 'equipe'],
+            (bool) env('EXTRATOR_TRADE_CATALOGO', false) ? ['catalogo'] : [],
+            (bool) env('EXTRATOR_TRADE_MIX', false) ? ['mix'] : [],
+        ),
     ],
 ];

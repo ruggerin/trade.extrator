@@ -14,7 +14,7 @@ O perfil vem do `.env` (`EXTRATOR_PERFIL`) e decide o que o extrator manda.
 
 | Perfil | Para quem | O que manda | O que **não** manda |
 |---|---|---|---|
-| `trade` | Empresa de trade marketing (promotores). Ex.: Via Certa | Pedidos faturados e entregas (a cada 15 min). Equipe: supervisores, vendedores, carteira loja × RCA, redes de clientes e a rede de cada loja (todo dia 02:00, domingo 03:00 carga completa). Opcional, com `EXTRATOR_TRADE_CATALOGO=true`: o catálogo de produtos (departamentos, seções, marcas, produtos e embalagens). | O resto do cadastro das lojas: a empresa cadastra no Horus. Tudo vai **só das lojas que já estão no Horus**, casadas por `codigo_externo` = `CODCLI`. |
+| `trade` | Empresa de trade marketing (promotores). Ex.: Via Certa | Pedidos faturados e entregas (a cada 15 min). Equipe: supervisores, vendedores, carteira loja × RCA, redes de clientes e a rede de cada loja (todo dia 02:00, domingo 03:00 carga completa). Opcional, com `EXTRATOR_TRADE_CATALOGO=true`: o catálogo de produtos (departamentos, seções, marcas, produtos e embalagens). Opcional, com `EXTRATOR_TRADE_MIX=true`: o mix comprado de cada loja (produtos faturados nos últimos `ERP_MIX_MESES` meses), só acrescentando ao mix. | O resto do cadastro das lojas: a empresa cadastra no Horus. Tudo vai **só das lojas que já estão no Horus**, casadas por `codigo_externo` = `CODCLI`. |
 | `forca_de_vendas` (padrão) | Distribuidora com vendedores emitindo pedido no app | Cadastros (filiais, regiões, planos, cobranças, departamentos, seções, marcas, supervisores, vendedores, redes, lojas com a rede, produtos, embalagens), comercial (preços, estoque, crédito, títulos) e pedidos/entregas. Opcional: pedido de venda do Horus para o Winthor. | — |
 
 ## Instalação
@@ -64,6 +64,9 @@ HORUS_TOKEN=<token do passo 3>
 EXTRATOR_PERFIL=trade
 # Só no trade: true manda também o catálogo de produtos (ver "Catálogo de produtos no trade")
 EXTRATOR_TRADE_CATALOGO=false
+# Só no trade: true acrescenta ao mix da loja o que ela comprou (ver "Mix comprado no trade")
+EXTRATOR_TRADE_MIX=false
+ERP_MIX_MESES=6
 
 # Oracle do Winthor: usuário SÓ DE LEITURA
 ERP_DB_HOST=
@@ -122,6 +125,7 @@ Nada nesta etapa grava no Horus nem no Winthor.
    php artisan horus:sincronizar --grupo=equipe --simular
    php artisan horus:sincronizar --grupo=pedidos --simular
    php artisan horus:sincronizar --grupo=catalogo --simular   # só com EXTRATOR_TRADE_CATALOGO=true
+   php artisan horus:sincronizar --grupo=mix --simular        # só com EXTRATOR_TRADE_MIX=true
 
    # forca_de_vendas
    php artisan horus:sincronizar --simular
@@ -158,7 +162,7 @@ Confira o que vai rodar e quando com `php artisan schedule:list`.
 | Perfil | Rotina |
 |---|---|
 | ambos | `--grupo=pedidos` a cada 15 min |
-| `trade` | `--grupo=equipe` todo dia 02:00; `--completa` domingo 03:00. Com `EXTRATOR_TRADE_CATALOGO=true`, também `--grupo=catalogo` todo dia 01:00 (`--completa` domingo 05:00) |
+| `trade` | `--grupo=equipe` todo dia 02:00; `--completa` domingo 03:00. Com `EXTRATOR_TRADE_CATALOGO=true`, também `--grupo=catalogo` todo dia 01:00 (`--completa` domingo 05:00). Com `EXTRATOR_TRADE_MIX=true`, também `--grupo=mix` todo dia 04:00 (sem carga completa) |
 | `forca_de_vendas` | `--grupo=cadastros` todo dia 02:00 (`--completa` domingo 03:00); `--grupo=comercial` a cada 30 min; `horus:enviar-pedidos` e `horus:enviar-clientes` a cada 5 min (não fazem nada com `ERP_GRAVAR_PEDIDOS=false` / `ERP_GRAVAR_CLIENTES=false`) |
 
 ### 8. Painel (opcional)
@@ -316,6 +320,18 @@ php artisan horus:enviar-clientes [--simular]     # cliente novo pedido pelo ven
   extrator já mandou antes (o retrato), nunca o produto cadastrado à mão no Horus, e passa pela
   mesma trava de sumiço grande. O produto leva o preço de tabela da `ERP_REGIAO`. Primeira carga:
   `php artisan horus:sincronizar --grupo=catalogo --simular` e confira antes de ligar.
+- **Mix comprado no `trade`** (`EXTRATOR_TRADE_MIX`, Praxis #566): desligado (padrão), o trade não
+  mexe no mix, como antes. Ligado, o grupo `mix` lê na `PCPEDC`/`PCPEDI` os pares loja × produto
+  faturados (`POSICAO = 'F'`, sem bonificação e sem item cortado por inteiro) nos últimos
+  `ERP_MIX_MESES` meses (padrão 6, mínimo 1) e manda `PUT /mix` **sem `replace`**: a API só cria o
+  vínculo que falta e nunca apaga o mix curado no admin. Vai só das lojas que já estão no Horus e só
+  o par novo (comparado com a última execução). O produto que a loja deixou de comprar **continua no
+  mix**: o extrator nunca tira nada. O produto precisa já estar no Horus (cadastrado à mão ou pelo
+  `EXTRATOR_TRADE_CATALOGO`); o par com produto desconhecido é recusado, vai para o log de recusados
+  e é tentado de novo na próxima execução. Não há carga completa na agenda de propósito: ela mandaria
+  todos os pares de novo e devolveria ao mix o produto que alguém tirou à mão. Um par tirado à mão só
+  volta se a loja parar de comprar e voltar a comprar depois. O token precisa do escopo
+  `mix:escrever`. Primeira carga: `php artisan horus:sincronizar --grupo=mix --simular`.
 - **Perfil `trade`:** cada loja vai inteira num lote, porque a API substitui a carteira de cada loja
   que recebe. Se a loja perde todos os RCAs no ERP, o Horus não é esvaziado: o vínculo antigo continua
   até a loja ganhar outro RCA.

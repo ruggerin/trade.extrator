@@ -24,7 +24,8 @@ use RuntimeException;
  *   (`ERP_PRODUTOS_SO_FORCA_VENDAS`), senão 'N';
  * - `:so_revenda` — 'S' quando só vale o produto de revenda (`ERP_PRODUTOS_SO_REVENDA`), senão 'N';
  * - `:titulos_chave_transacao` — 'S' quando o código do título é NUMTRANSVENDA-PREST
- *   (`ERP_TITULOS_CHAVE_TRANSACAO`), senão 'N' (DUPLIC-PREST).
+ *   (`ERP_TITULOS_CHAVE_TRANSACAO`), senão 'N' (DUPLIC-PREST);
+ * - `:mix_meses` — meses de faturamento do mix comprado da loja (`ERP_MIX_MESES`, Praxis #566).
  *
  * Comissão prevista (`ERP_COMISSAO`, docs/163 no repositório do Horus): nas rotas `produtos` e
  * `vendedores`, roda também `comissao/<rota>.sql` ("A VALIDAR NO WINTHOR") e acrescenta o
@@ -54,6 +55,7 @@ class WinthorFonte implements FonteErp
                 'so_forca_vendas' => config('extrator.erp.produtos.so_forca_vendas') ? 'S' : 'N',
                 'so_revenda' => config('extrator.erp.produtos.so_revenda') ? 'S' : 'N',
                 'titulos_chave_transacao' => config('extrator.erp.titulos_chave_transacao') ? 'S' : 'N',
+                'mix_meses' => max(1, (int) config('extrator.erp.mix_meses', 6)),
             ],
             (bool) config('extrator.erp.comissao'),
         );

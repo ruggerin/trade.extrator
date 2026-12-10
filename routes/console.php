@@ -27,6 +27,14 @@ if (config('extrator.perfil') === 'trade') {
         Schedule::command('horus:sincronizar --grupo=catalogo')->description('Catálogo de produtos (só o que mudou)')->dailyAt('01:00')->withoutOverlapping(120);
         Schedule::command('horus:sincronizar --grupo=catalogo --completa')->description('Catálogo de produtos (completa)')->weeklyOn(0, '05:00')->withoutOverlapping(240);
     }
+
+    // Mix comprado da loja (EXTRATOR_TRADE_MIX, Praxis #566): de madrugada, depois do catálogo (o
+    // par com produto que ainda não está no Horus é recusado). Sem carga completa semanal de
+    // propósito: ela mandaria de novo todos os pares e devolveria ao mix o produto que alguém tirou
+    // à mão no admin. Só o par novo vai.
+    if (config('extrator.trade_mix')) {
+        Schedule::command('horus:sincronizar --grupo=mix')->description('Mix comprado das lojas (só o par novo)')->dailyAt('04:00')->withoutOverlapping(120);
+    }
 }
 
 if (config('extrator.perfil') !== 'trade') {
