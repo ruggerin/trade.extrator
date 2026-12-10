@@ -14,7 +14,7 @@ O perfil vem do `.env` (`EXTRATOR_PERFIL`) e decide o que o extrator manda.
 
 | Perfil | Para quem | O que manda | O que **não** manda |
 |---|---|---|---|
-| `trade` | Empresa de trade marketing (promotores). Ex.: Via Certa | Pedidos faturados e entregas (a cada 15 min). Equipe: supervisores, vendedores, carteira loja × RCA, redes de clientes e a rede de cada loja (todo dia 02:00, domingo 03:00 carga completa). | O resto do cadastro das lojas: a empresa cadastra no Horus. Tudo vai **só das lojas que já estão no Horus**, casadas por `codigo_externo` = `CODCLI`. |
+| `trade` | Empresa de trade marketing (promotores). Ex.: Via Certa | Pedidos faturados e entregas (a cada 15 min). Equipe: supervisores, vendedores, carteira loja × RCA, redes de clientes e a rede de cada loja (todo dia 02:00, domingo 03:00 carga completa). Opcional, com `EXTRATOR_TRADE_CATALOGO=true`: o catálogo de produtos (departamentos, seções, marcas, produtos e embalagens). | O resto do cadastro das lojas: a empresa cadastra no Horus. Tudo vai **só das lojas que já estão no Horus**, casadas por `codigo_externo` = `CODCLI`. |
 | `forca_de_vendas` (padrão) | Distribuidora com vendedores emitindo pedido no app | Cadastros (filiais, regiões, planos, cobranças, departamentos, seções, marcas, supervisores, vendedores, redes, lojas com a rede, produtos, embalagens), comercial (preços, estoque, crédito, títulos) e pedidos/entregas. Opcional: pedido de venda do Horus para o Winthor. | — |
 
 ## Instalação
@@ -62,6 +62,8 @@ HORUS_TOKEN=<token do passo 3>
 
 # trade ou forca_de_vendas
 EXTRATOR_PERFIL=trade
+# Só no trade: true manda também o catálogo de produtos (ver "Catálogo de produtos no trade")
+EXTRATOR_TRADE_CATALOGO=false
 
 # Oracle do Winthor: usuário SÓ DE LEITURA
 ERP_DB_HOST=
@@ -119,6 +121,7 @@ Nada nesta etapa grava no Horus nem no Winthor.
    # trade
    php artisan horus:sincronizar --grupo=equipe --simular
    php artisan horus:sincronizar --grupo=pedidos --simular
+   php artisan horus:sincronizar --grupo=catalogo --simular   # só com EXTRATOR_TRADE_CATALOGO=true
 
    # forca_de_vendas
    php artisan horus:sincronizar --simular
@@ -155,7 +158,7 @@ Confira o que vai rodar e quando com `php artisan schedule:list`.
 | Perfil | Rotina |
 |---|---|
 | ambos | `--grupo=pedidos` a cada 15 min |
-| `trade` | `--grupo=equipe` todo dia 02:00; `--completa` domingo 03:00 |
+| `trade` | `--grupo=equipe` todo dia 02:00; `--completa` domingo 03:00. Com `EXTRATOR_TRADE_CATALOGO=true`, também `--grupo=catalogo` todo dia 01:00 (`--completa` domingo 05:00) |
 | `forca_de_vendas` | `--grupo=cadastros` todo dia 02:00 (`--completa` domingo 03:00); `--grupo=comercial` a cada 30 min; `horus:enviar-pedidos` e `horus:enviar-clientes` a cada 5 min (não fazem nada com `ERP_GRAVAR_PEDIDOS=false` / `ERP_GRAVAR_CLIENTES=false`) |
 
 ### 8. Painel (opcional)
@@ -304,6 +307,15 @@ php artisan horus:enviar-clientes [--simular]     # cliente novo pedido pelo ven
   código da rede (docs/132 do Horus). No `trade`, `lojas-rede` manda `PUT /lojas` só com o
   código da loja e o da rede, das lojas que já estão no Horus: o resto do cadastro não muda. Cliente que sai da
   rede no Winthor continua com a rede antiga no Horus; tire pelo admin.
+- **Catálogo de produtos no `trade`** (`EXTRATOR_TRADE_CATALOGO`, Praxis #565): desligado (padrão),
+  o trade não manda produto nenhum, como antes. Ligado, o grupo `catalogo` entra na carga do perfil
+  e na agenda: departamentos, seções e marcas antes (o `PUT /produtos` casa esses três pelo nome já
+  cadastrado e recusa o que não conhece), depois produtos e embalagens. É a mesma carga do
+  `forca_de_vendas`: cria, atualiza e inativa o que sumiu do Winthor ou saiu do filtro
+  (`ERP_PRODUTOS_SO_FORCA_VENDAS`, `ERP_PRODUTOS_SO_REVENDA`). A inativação só atinge o que o
+  extrator já mandou antes (o retrato), nunca o produto cadastrado à mão no Horus, e passa pela
+  mesma trava de sumiço grande. O produto leva o preço de tabela da `ERP_REGIAO`. Primeira carga:
+  `php artisan horus:sincronizar --grupo=catalogo --simular` e confira antes de ligar.
 - **Perfil `trade`:** cada loja vai inteira num lote, porque a API substitui a carteira de cada loja
   que recebe. Se a loja perde todos os RCAs no ERP, o Horus não é esvaziado: o vínculo antigo continua
   até a loja ganhar outro RCA.

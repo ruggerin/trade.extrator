@@ -19,6 +19,14 @@ Schedule::command('horus:sincronizar --grupo=pedidos')->description('Pedidos fat
 if (config('extrator.perfil') === 'trade') {
     Schedule::command('horus:sincronizar --grupo=equipe')->description('Equipe, carteira e rede (só o que mudou)')->dailyAt('02:00')->withoutOverlapping(60);
     Schedule::command('horus:sincronizar --grupo=equipe --completa')->description('Equipe, carteira e rede (completa)')->weeklyOn(0, '03:00')->withoutOverlapping(120);
+
+    // Catálogo de produtos (EXTRATOR_TRADE_CATALOGO, Praxis #565): como os cadastros do
+    // forca_de_vendas, de madrugada só o que mudou e domingo a carga completa. Fora dos horários da
+    // equipe para não somar a leitura no Oracle do cliente.
+    if (config('extrator.trade_catalogo')) {
+        Schedule::command('horus:sincronizar --grupo=catalogo')->description('Catálogo de produtos (só o que mudou)')->dailyAt('01:00')->withoutOverlapping(120);
+        Schedule::command('horus:sincronizar --grupo=catalogo --completa')->description('Catálogo de produtos (completa)')->weeklyOn(0, '05:00')->withoutOverlapping(240);
+    }
 }
 
 if (config('extrator.perfil') !== 'trade') {

@@ -17,8 +17,16 @@ return [
     // O que o extrator faz para esta empresa (docs/125):
     // - `forca_de_vendas`: cadastros, comercial, pedidos e o envio do pedido do app ao ERP;
     // - `trade`: só pedidos e entregas das lojas que já estão no Horus (faturamento da loja para o
-    //   relatório Esforço × Retorno). O Horus não recebe clientes, produtos nem preços do ERP.
+    //   relatório Esforço × Retorno). O Horus não recebe clientes nem preços do ERP; produtos só com
+    //   `trade_catalogo` ligado.
     'perfil' => env('EXTRATOR_PERFIL', 'forca_de_vendas'),
+
+    // Catálogo de produtos no perfil trade (Praxis #565): liga o grupo `catalogo` (departamentos,
+    // seções, marcas, produtos e embalagens) na carga do trade, com a mesma carga completa do
+    // forca_de_vendas: cria, atualiza e inativa o que sumiu do Winthor. A inativação só atinge o que o
+    // extrator já mandou antes (retrato em storage/app/extrator), nunca produto cadastrado à mão no
+    // Horus. Desligado = comportamento de antes (o trade não manda produto).
+    'trade_catalogo' => (bool) env('EXTRATOR_TRADE_CATALOGO', false),
 
     'erp' => [
         // Conexão do config/database.php com o Oracle do Winthor.
@@ -203,12 +211,18 @@ return [
         // Empresa de trade (docs/129 F1): a equipe comercial, a carteira e a rede da loja, sem o resto
         // do cadastro da loja.
         'equipe' => ['supervisores', 'vendedores', 'carteira', 'redes', 'lojas-rede'],
+        // Empresa de trade com catálogo (EXTRATOR_TRADE_CATALOGO, Praxis #565): o produto e o que ele
+        // aponta. O PUT /produtos casa departamento, seção e marca pelo nome já cadastrado e recusa o
+        // desconhecido, então eles vão antes (a ordem da carga é a de `rotas`). Sem a camada comercial
+        // (preço por região, estoque, crédito): isso é da força de vendas. O produto leva o preço de
+        // tabela da ERP_REGIAO, como no forca_de_vendas.
+        'catalogo' => ['departamentos', 'secoes', 'marcas', 'produtos', 'embalagens'],
     ],
 
     // O que `horus:sincronizar` sem rota nem grupo roda em cada perfil. A empresa de trade nunca
     // recebe os clientes do ERP (`lojas`): rodar tudo mandaria a base inteira para o Horus.
     'perfis' => [
         'forca_de_vendas' => ['cadastros', 'comercial', 'pedidos'],
-        'trade' => ['pedidos', 'equipe'],
+        'trade' => (bool) env('EXTRATOR_TRADE_CATALOGO', false) ? ['pedidos', 'equipe', 'catalogo'] : ['pedidos', 'equipe'],
     ],
 ];
