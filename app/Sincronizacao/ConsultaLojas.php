@@ -103,6 +103,17 @@ class ConsultaLojas
         if (preg_match(self::CODIGO_VALIDO, $codigo) !== 1) {
             return [['uuid' => $uuid, 'situacao' => 'ERRO', 'mensagem' => 'No Winthor o código do cliente só tem números.'], false, null];
         }
+        // Zero à esquerda (docs/165 §4.3): o Oracle acharia o cliente pelo número ('00123' = 123) e a
+        // resposta voltaria com outro `codigo_externo`, que o Horus recusa. E a loja com '00123' nunca
+        // casaria com o que o extrator manda (pedidos, carteira vão com o CODCLI, '123').
+        $semZeros = ltrim($codigo, '0');
+        if ($semZeros !== $codigo) {
+            $mensagem = $semZeros === ''
+                ? 'No Winthor não existe cliente com o código 0.'
+                : "No Winthor o código do cliente não tem zero à esquerda. Troque o código da loja para {$semZeros} e consulte de novo.";
+
+            return [['uuid' => $uuid, 'situacao' => 'ERRO', 'mensagem' => $mensagem], false, null];
+        }
 
         try {
             $dados = $this->erp->consultar($codigo);

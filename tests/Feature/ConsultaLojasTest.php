@@ -220,6 +220,32 @@ class ConsultaLojasTest extends TestCase
         $this->assertSame([['uuid' => 'c-3', 'situacao' => 'ERRO', 'mensagem' => 'No Winthor o código do cliente só tem números.']], $this->puts[0]['itens']);
     }
 
+    public function test_codigo_com_zero_a_esquerda_vira_erro_claro_sem_ir_ao_banco(): void
+    {
+        $erp = new class implements ConsultaLojaErp
+        {
+            public int $chamadas = 0;
+
+            public function consultar(string $codigo): ?array
+            {
+                $this->chamadas++;
+
+                return ['codigo_externo' => ltrim($codigo, '0')];
+            }
+        };
+        $this->app->instance(ConsultaLojaErp::class, $erp);
+        $this->fila = [$this->consulta('c-4', '00123'), $this->consulta('c-5', '000')];
+
+        [$codigo] = $this->rodar();
+
+        $this->assertSame(0, $codigo);
+        $this->assertSame(0, $erp->chamadas);
+        $this->assertSame([
+            ['uuid' => 'c-4', 'situacao' => 'ERRO', 'mensagem' => 'No Winthor o código do cliente não tem zero à esquerda. Troque o código da loja para 123 e consulte de novo.'],
+            ['uuid' => 'c-5', 'situacao' => 'ERRO', 'mensagem' => 'No Winthor não existe cliente com o código 0.'],
+        ], $this->puts[0]['itens']);
+    }
+
     public function test_erro_do_oracle_vira_erro_curto_so_com_o_codigo_ora(): void
     {
         $this->app->instance(ConsultaLojaErp::class, new class implements ConsultaLojaErp
