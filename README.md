@@ -329,7 +329,8 @@ php artisan horus:consultar-lojas [--simular]     # responde o "Completar pelo E
   e na agenda: departamentos, seções e marcas antes (o `PUT /produtos` casa esses três pelo nome já
   cadastrado e recusa o que não conhece), depois produtos e embalagens. É a mesma carga do
   `forca_de_vendas`: cria, atualiza e inativa o que sumiu do Winthor ou saiu do filtro
-  (`ERP_PRODUTOS_SO_FORCA_VENDAS`, `ERP_PRODUTOS_SO_REVENDA`). A inativação só atinge o que o
+  (`ERP_PRODUTOS_SO_FORCA_VENDAS`, `ERP_PRODUTOS_SO_REVENDA`). **Na Via Certa, ligar junto
+  `ERP_PRODUTOS_SO_REVENDA=true`** (só produto de revenda; decisão de 10/12/2026). A inativação só atinge o que o
   extrator já mandou antes (o retrato), nunca o produto cadastrado à mão no Horus, e passa pela
   mesma trava de sumiço grande. O produto leva o preço de tabela da `ERP_REGIAO`. Primeira carga:
   `php artisan horus:sincronizar --grupo=catalogo --simular` e confira antes de ligar. A carga
@@ -338,7 +339,7 @@ php artisan horus:consultar-lojas [--simular]     # responde o "Completar pelo E
   essa execução (a diária das 01:00 continua e manda o que mudou no Winthor).
 - **Mix comprado no `trade`** (`EXTRATOR_TRADE_MIX`, Praxis #566): desligado (padrão), o trade não
   mexe no mix, como antes. Ligado, o grupo `mix` lê na `PCPEDC`/`PCPEDI` os pares loja × produto
-  faturados (`POSICAO = 'F'`, sem bonificação e sem item cortado por inteiro) nos últimos
+  faturados (`POSICAO = 'F'`, sem bonificação, sem troca (`CONDVENDA` 5 e 11) e sem item cortado por inteiro) nos últimos
   `ERP_MIX_MESES` meses (padrão 6, mínimo 1) e manda `PUT /mix` **sem `replace`**: a API só cria o
   vínculo que falta e nunca apaga o mix curado no admin. Vai só das lojas que já estão no Horus e só
   o par novo (comparado com a última execução). O produto que a loja deixou de comprar **continua no
@@ -523,6 +524,7 @@ php artisan horus:consultar-lojas             # responde (só com ERP_CONSULTAR_
 |---|---|---|
 | `ERP_CONSULTAR_LOJAS` | `false` | Liga a tarefa (todo minuto). Desligada, não entra na agenda. **O token precisa do escopo `consultas_loja:escrever`** (passo 3) |
 | `ERP_CONSULTAR_LOJAS_LIMITE` | `20` | Consultas por rodada (1 a 50) |
+| `ERP_CONSULTAR_LOJAS_TENTATIVAS` | `1` | Oracle fora: em quantas rodadas tentar antes de responder erro. `1` = erro na hora. Com mais, o extrator não responde, a reserva do Horus vence (~2 min) e a consulta volta à fila; na última tentativa vai o erro com o código `ORA-`. O Horus devolve à fila no máximo 3 vezes: acima disso quem marca o erro é ele |
 | `ERP_CONEXAO_CONSULTA` | `ERP_CONEXAO` | Conexão do Oracle (só leitura; nenhuma permissão nova no usuário do Winthor) |
 
 - **O extrator nunca grava na loja** (não chama `PUT /lojas` aqui): quem aplica é a pessoa, no admin.

@@ -38,6 +38,7 @@ class ConsultaLojas
         private readonly ClienteHorus $horus,
         private readonly ConsultaLojaErp $erp,
         private readonly int $limite = 20,
+        private readonly int $tentativas = 1,
     ) {}
 
     public function processar(bool $simular = false): ResultadoConsultas
@@ -55,11 +56,21 @@ class ConsultaLojas
             }
             $resultado->lidas++;
             [$resposta, $semConexao, $codigoOra] = $this->responder($uuid, trim((string) ($consulta['codigo_externo'] ?? '')));
-            $respostas[] = $resposta;
             if ($semConexao) {
                 $falhasDeConexao++;
                 $ora ??= $codigoOra;
+                // Oracle fora (ERP_CONSULTAR_LOJAS_TENTATIVAS): sem responder, a reserva vence e o Horus
+                // devolve a consulta para a fila (docs/165 §4.2), que volta na rodada seguinte com
+                // `tentativas` + 1. Na última tentativa responde ERRO com o código ORA-. Sem `tentativas`
+                // na fila (Horus antigo) ou no --simular (não reserva), responde na hora, como antes.
+                $tentativa = isset($consulta['tentativas']) ? (int) $consulta['tentativas'] : null;
+                if (! $simular && $tentativa !== null && $tentativa < $this->tentativas) {
+                    $resultado->adiadas++;
+
+                    continue;
+                }
             }
+            $respostas[] = $resposta;
             match ($resposta['situacao']) {
                 'ENCONTRADO' => $resultado->encontradas++,
                 'NAO_ENCONTRADO' => $resultado->naoEncontradas++,
@@ -70,11 +81,11 @@ class ConsultaLojas
             }
         }
 
+        if ($resultado->lidas > 0 && $falhasDeConexao === $resultado->lidas) {
+            $resultado->erpIndisponivel = $ora ?? 'sem código ORA-';
+        }
         if (! $respostas) {
             return $resultado;
-        }
-        if ($falhasDeConexao === count($respostas)) {
-            $resultado->erpIndisponivel = $ora ?? 'sem código ORA-';
         }
 
         $retorno = $this->horus->enviar(self::ROTA_RETORNO, $respostas, 50, $simular, self::chave($respostas, $simular));

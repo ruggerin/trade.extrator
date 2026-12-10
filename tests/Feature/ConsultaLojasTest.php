@@ -27,7 +27,7 @@ class ConsultaLojasTest extends TestCase
 {
     use WinthorClientesFalso;
 
-    private const VARIAVEIS = ['ERP_CONSULTAR_LOJAS', 'EXTRATOR_PERFIL'];
+    private const VARIAVEIS = ['ERP_CONSULTAR_LOJAS', 'EXTRATOR_PERFIL', 'ERP_CONSULTAR_LOJAS_TENTATIVAS'];
 
     /** @var list<array<string, mixed>> consultas na fila do "Horus" */
     private array $fila = [];
@@ -284,6 +284,58 @@ class ConsultaLojasTest extends TestCase
         $this->assertSame('ERRO', $this->puts[0]['itens'][0]['situacao']);
         $this->assertStringContainsString('ORA-12541', $saida);
         $this->assertStringNotContainsString('SENHA_SECRETA', $saida.implode("\n", $this->log).json_encode($this->puts));
+    }
+
+    public function test_oracle_fora_antes_da_ultima_tentativa_nao_responde_e_avisa(): void
+    {
+        $this->variavel('ERP_CONSULTAR_LOJAS_TENTATIVAS', '3');
+        $this->ligar(true);
+        $this->oracleFora();
+        $this->fila = [$this->consulta('c-7', '4321') + ['tentativas' => 1], $this->consulta('c-8', '4322') + ['tentativas' => 2]];
+
+        [$codigo, $saida] = $this->rodar();
+
+        // Nenhuma resposta: as duas reservas vencem e o Horus devolve à fila. O comando avisa (Oracle fora).
+        $this->assertSame(1, $codigo);
+        $this->assertSame([], $this->puts);
+        $this->assertStringContainsString('2 para tentar de novo (ERP fora)', $saida);
+        $this->assertStringContainsString('ORA-12541', $saida);
+    }
+
+    public function test_oracle_fora_na_ultima_tentativa_responde_erro(): void
+    {
+        $this->variavel('ERP_CONSULTAR_LOJAS_TENTATIVAS', '3');
+        $this->ligar(true);
+        $this->oracleFora();
+        $this->fila = [$this->consulta('c-9', '4321') + ['tentativas' => 3], $this->consulta('c-10', '4322') + ['tentativas' => 1]];
+
+        [$codigo] = $this->rodar();
+
+        $this->assertSame(1, $codigo);
+        $this->assertCount(1, $this->puts[0]['itens']);
+        $this->assertSame('c-9', $this->puts[0]['itens'][0]['uuid']);
+        $this->assertSame('ERRO', $this->puts[0]['itens'][0]['situacao']);
+    }
+
+    public function test_padrao_uma_tentativa_responde_erro_na_hora(): void
+    {
+        $this->oracleFora();
+        $this->fila = [$this->consulta('c-11', '4321') + ['tentativas' => 1]];
+
+        $this->rodar();
+
+        $this->assertSame('ERRO', $this->puts[0]['itens'][0]['situacao']);
+    }
+
+    private function oracleFora(): void
+    {
+        $this->app->instance(ConsultaLojaErp::class, new class implements ConsultaLojaErp
+        {
+            public function consultar(string $codigo): ?array
+            {
+                throw new QueryException('winthor', 'SELECT 1', [], new \Exception('ORA-12541: TNS:no listener'));
+            }
+        });
     }
 
     public function test_log_e_saida_nao_tem_nenhum_valor_do_cliente(): void

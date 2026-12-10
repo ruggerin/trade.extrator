@@ -38,7 +38,7 @@ class ConsultarLojasCommand extends Command
         }
 
         try {
-            $consultas = new ConsultaLojas(ClienteHorus::daConfiguracao(), app(ConsultaLojaErp::class), (int) config('extrator.consulta_lojas.limite', 20));
+            $consultas = new ConsultaLojas(ClienteHorus::daConfiguracao(), app(ConsultaLojaErp::class), (int) config('extrator.consulta_lojas.limite', 20), (int) config('extrator.consulta_lojas.tentativas', 1));
             $resultado = $consultas->processar($simular);
         } catch (ErroHorus $e) {
             $mensagem = in_array($e->status, [401, 403], true)

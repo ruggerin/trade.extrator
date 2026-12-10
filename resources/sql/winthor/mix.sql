@@ -7,7 +7,8 @@
 -- campo desconhecido, então só as duas colunas.
 --
 -- Mesmo critério de pedidos.sql: só pedido faturado (POSICAO 'F'; cancelado fica de fora), sem
--- bonificação (CONDVENDA 5: a loja recebeu, não comprou) e sem item cortado por inteiro (QT = 0).
+-- bonificação (CONDVENDA 5: a loja recebeu, não comprou), sem troca (CONDVENDA 11: reposição de
+-- avaria, decisão do Ruggeri em 10/12/2026) e sem item cortado por inteiro (QT = 0).
 -- Devolução não entra (é outra tabela, PCESTCOM/PCMOV) e não tira o produto do mix.
 -- Filtro de data obrigatório: PCPEDC/PCPEDI são pesadas, nunca ler sem ele.
 SELECT DISTINCT
@@ -17,6 +18,6 @@ SELECT DISTINCT
   JOIN PCPEDI I ON I.NUMPED = C.NUMPED
  WHERE C.DATA >= ADD_MONTHS(TRUNC(SYSDATE), -:mix_meses)
    AND C.POSICAO = 'F'
-   AND NVL(C.CONDVENDA, 0) <> 5
+   AND NVL(C.CONDVENDA, 0) NOT IN (5, 11)
    AND I.QT > 0
  ORDER BY 1, 2

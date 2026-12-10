@@ -311,6 +311,8 @@ class TradeMixTest extends TestCase
 
         $this->assertMatchesRegularExpression('/ADD_MONTHS\(TRUNC\(SYSDATE\),\s*-:mix_meses\)/', $sql);
         $this->assertStringContainsString("C.POSICAO = 'F'", $sql);
+        // Sem bonificação (5) e sem troca (11): a loja recebeu, não comprou.
+        $this->assertStringContainsString('NVL(C.CONDVENDA, 0) NOT IN (5, 11)', $sql);
         $this->assertSame(['mix_meses'], array_keys($fonte->binds($sql, null)));
         // A API do PUT /mix recusa campo desconhecido: só as duas colunas.
         preg_match_all('/\bAS\s+([A-Z_]+)/', $sql, $m);

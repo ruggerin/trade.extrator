@@ -157,6 +157,10 @@ return [
     'consulta_lojas' => [
         'ligado' => (bool) env('ERP_CONSULTAR_LOJAS', false),
         'limite' => (int) env('ERP_CONSULTAR_LOJAS_LIMITE', 20),   // 1..50, consultas por rodada
+        // Oracle fora: em quantas reservas do Horus tentar antes de responder ERRO. 1 (padrão) = erro na
+        // hora. O Horus reserva por 2 min e devolve à fila no máximo 3 vezes (docs/165 §4.2): acima de 3,
+        // quem marca o ERRO é o Horus, sem o código ORA-.
+        'tentativas' => max(1, (int) env('ERP_CONSULTAR_LOJAS_TENTATIVAS', 1)),
         'conexao' => env('ERP_CONEXAO_CONSULTA', env('ERP_CONEXAO', 'winthor')), // só leitura
         'sql' => env('ERP_SQL', resource_path('sql/winthor')),     // usa <sql>/consulta-loja.sql
     ],

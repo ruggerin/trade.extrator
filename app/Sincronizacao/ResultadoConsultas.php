@@ -16,6 +16,9 @@ class ResultadoConsultas
 
     public int $comErro = 0;
 
+    /** Oracle fora antes da última tentativa (ERP_CONSULTAR_LOJAS_TENTATIVAS): ficam para a rodada seguinte. */
+    public int $adiadas = 0;
+
     /** Respostas que o Horus não aceitou porque a consulta expirou ou já tinha resposta (descartadas). */
     public int $descartadas = 0;
 
@@ -43,6 +46,9 @@ class ResultadoConsultas
             $this->naoEncontradas, $this->naoEncontradas === 1 ? 'não encontrada' : 'não encontradas',
             $this->comErro,
         );
+        if ($this->adiadas) {
+            $resumo .= ", {$this->adiadas} para tentar de novo (ERP fora)";
+        }
         if ($this->descartadas) {
             $resumo .= ", {$this->descartadas} descartadas (expiradas ou já respondidas)";
         }
