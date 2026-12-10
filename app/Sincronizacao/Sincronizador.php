@@ -28,6 +28,11 @@ use InvalidArgumentException;
  * carteira, docs/129): a loja de fora nem entra no retrato, e vai como nova quando chegar ao Horus.
  * O item aponta a loja por `codigo_externo_loja`, ou pelo campo de `campo_loja`.
  *
+ * `so_produtos_do_horus` (mix do trade): o par cujo produto (`campo_produto`, padrão
+ * `codigo_externo_produto`) não está no Horus fica de fora, contado e sem entrar no retrato: o Horus o
+ * recusaria todo dia, e cada rodada mandaria de novo e gravaria de novo no log de recusados. Vai como
+ * novo quando o produto chegar ao Horus. A lista vem de `GET /produtos` (escopo `produtos:ler`).
+ *
  * `endpoint`: a rota da API, quando não é o nome da rota do extrator. A rede da loja da empresa de
  * trade (`lojas-rede`) vai para `PUT /lojas` só com o código e a rede.
  *
@@ -45,6 +50,9 @@ class Sincronizador
 
     /** @var array<string, true>|null códigos das lojas do Horus, lidos uma vez por execução */
     private ?array $lojasDoHorus = null;
+
+    /** @var array<string, true>|null códigos dos produtos do Horus, lidos uma vez por execução */
+    private ?array $produtosDoHorus = null;
 
     public function __construct(
         private readonly FonteErp $fonte,
@@ -119,6 +127,10 @@ class Sincronizador
         if ($config['so_lojas_do_horus'] ?? false) {
             $itens = $this->soLojasDoHorus($itens, $foraDoHorus, $config['campo_loja'] ?? 'codigo_externo_loja');
         }
+        $foraDoCatalogo = 0;
+        if ($config['so_produtos_do_horus'] ?? false) {
+            $itens = $this->soProdutosDoHorus($itens, $foraDoCatalogo, $config['campo_produto'] ?? 'codigo_externo_produto');
+        }
         $endpoint = $config['endpoint'] ?? $rota;
         $mudaram = $comparacao->filtrar($itens, $completa);
         $chavesRecusadas = [];
@@ -127,6 +139,7 @@ class Sincronizador
             ? $this->enviarParesPorLoja($endpoint, $mudaram, $lote, $simular, $aoRecusar)
             : $this->horus->enviar($endpoint, $mudaram, $lote, $simular, aoRecusar: $aoRecusar);
         $resultado->foraDoHorus = $foraDoHorus;
+        $resultado->produtosForaDoHorus = $foraDoCatalogo;
         $resultado->iguais = $comparacao->semMudanca($completa);
 
         $sumidos = ($config['sumido_inativa'] ?? false) ? $comparacao->sumidos() : [];
@@ -198,6 +211,29 @@ class Sincronizador
         }
         foreach ($itens as $item) {
             if (isset($this->lojasDoHorus[(string) ($item[$campoLoja] ?? '')])) {
+                yield $item;
+            } else {
+                $fora++;
+            }
+        }
+    }
+
+    /**
+     * @param  iterable<array<string, mixed>>  $itens
+     * @return \Generator<array<string, mixed>>
+     */
+    private function soProdutosDoHorus(iterable $itens, int &$fora, string $campoProduto): \Generator
+    {
+        if ($this->produtosDoHorus === null) {
+            $this->produtosDoHorus = [];
+            foreach ($this->horus->ler('produtos', [], 500) as $produto) {
+                if (($produto['codigo_externo'] ?? null) !== null) {
+                    $this->produtosDoHorus[(string) $produto['codigo_externo']] = true;
+                }
+            }
+        }
+        foreach ($itens as $item) {
+            if (isset($this->produtosDoHorus[(string) ($item[$campoProduto] ?? '')])) {
                 yield $item;
             } else {
                 $fora++;

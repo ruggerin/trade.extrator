@@ -238,7 +238,10 @@ return [
         // cria o vínculo que falta e não apaga o mix curado. Só o par novo vai (chave); SEM
         // `sumido_inativa` de propósito: o produto que a loja deixou de comprar continua no mix (a
         // API nem tem inativação de vínculo). O lote fica bem abaixo do limite da API (50.000 pares).
-        'mix' => ['lote' => 5000, 'incremental' => false, 'chave' => ['codigo_externo_loja', 'codigo_externo_produto'], 'so_lojas_do_horus' => true],
+        // `so_produtos_do_horus` (ERP_MIX_SO_PRODUTOS_DO_HORUS): o par com produto que não está no
+        // Horus fica de fora em vez de ir e voltar recusado todo dia (sai do retrato, volta como novo e
+        // enche o log de recusados). Precisa do escopo `produtos:ler`. Desligado (padrão) = como antes.
+        'mix' => ['lote' => 5000, 'incremental' => false, 'chave' => ['codigo_externo_loja', 'codigo_externo_produto'], 'so_lojas_do_horus' => true, 'so_produtos_do_horus' => filter_var(env('ERP_MIX_SO_PRODUTOS_DO_HORUS', false), FILTER_VALIDATE_BOOL)],
     ],
 
     // Grupos para o agendamento (routes/console.php).

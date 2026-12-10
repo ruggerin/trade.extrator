@@ -70,6 +70,8 @@ EXTRATOR_TRADE_CATALOGO=false
 # Só no trade: true acrescenta ao mix da loja o que ela comprou (ver "Mix comprado no trade")
 EXTRATOR_TRADE_MIX=false
 ERP_MIX_MESES=6
+# Só no trade com mix: true manda só os pares de produtos que já estão no Horus (token com produtos:ler)
+ERP_MIX_SO_PRODUTOS_DO_HORUS=false
 # Só no trade: false tira a carga completa da equipe de domingo (ver "Carga completa semanal da equipe")
 EXTRATOR_EQUIPE_COMPLETA_SEMANAL=true
 # Só no trade com catálogo: false tira a carga completa do catálogo de domingo (ver "Catálogo de produtos no trade")
@@ -342,7 +344,10 @@ php artisan horus:consultar-lojas [--simular]     # responde o "Completar pelo E
   o par novo (comparado com a última execução). O produto que a loja deixou de comprar **continua no
   mix**: o extrator nunca tira nada. O produto precisa já estar no Horus (cadastrado à mão ou pelo
   `EXTRATOR_TRADE_CATALOGO`); o par com produto desconhecido é recusado, vai para o log de recusados
-  e é tentado de novo na próxima execução. Não há carga completa na agenda de propósito: ela mandaria
+  e é tentado de novo na próxima execução (todo dia, com um registro por par no log). Quando o Horus
+  tem só parte dos produtos, ligue `ERP_MIX_SO_PRODUTOS_DO_HORUS=true`: o extrator lê `GET /produtos`
+  (escopo `produtos:ler`) e deixa de fora, sem mandar nem registrar como recusado, o par de produto que
+  não está no Horus; ele vai como novo quando o produto for cadastrado. Não há carga completa na agenda de propósito: ela mandaria
   todos os pares de novo e devolveria ao mix o produto que alguém tirou à mão. Um par tirado à mão só
   volta se a loja parar de comprar e voltar a comprar depois. O token precisa do escopo
   `mix:escrever`. Primeira carga: `php artisan horus:sincronizar --grupo=mix --simular`.

@@ -34,6 +34,9 @@ class ResultadoEnvio
     /** `so_lojas_do_horus`: itens de clientes do ERP que não são lojas do Horus (não enviados). */
     public int $foraDoHorus = 0;
 
+    /** `so_produtos_do_horus`: itens de produtos que não estão no Horus (não enviados). */
+    public int $produtosForaDoHorus = 0;
+
     public int $totalRecusados = 0;
 
     /**
@@ -112,6 +115,9 @@ class ResultadoEnvio
         }
         if ($this->foraDoHorus) {
             $resumo .= ", {$this->foraDoHorus} de clientes que não estão no Horus (não enviados)";
+        }
+        if ($this->produtosForaDoHorus) {
+            $resumo .= ", {$this->produtosForaDoHorus} de produtos que não estão no Horus (não enviados)";
         }
         if ($this->sumidosRetidos) {
             $resumo .= ", {$this->sumidosRetidos} sumiram do ERP e NÃO foram inativados (sumiço grande demais; confira a consulta e rode com --inativar-sumidos)";

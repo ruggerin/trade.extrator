@@ -22,7 +22,10 @@ use Tests\TestCase;
  */
 class TradeMixTest extends TestCase
 {
-    private const VARIAVEIS = ['EXTRATOR_TRADE_MIX', 'EXTRATOR_TRADE_CATALOGO', 'ERP_MIX_MESES'];
+    private const VARIAVEIS = ['EXTRATOR_TRADE_MIX', 'EXTRATOR_TRADE_CATALOGO', 'ERP_MIX_MESES', 'ERP_MIX_SO_PRODUTOS_DO_HORUS'];
+
+    /** @var list<string> caminhos dos GETs recebidos pelo "Horus" */
+    private array $gets = [];
 
     /** @var list<array{url: string, corpo: array<string, mixed>}> PUTs recebidos pelo "Horus" */
     private array $puts = [];
@@ -41,12 +44,26 @@ class TradeMixTest extends TestCase
         $this->pastaEstado = sys_get_temp_dir().DIRECTORY_SEPARATOR.'extrator-mix-'.uniqid();
         Http::fake(function (Request $r) {
             if ($r->method() === 'GET') {
+                $caminho = (string) parse_url($r->url(), PHP_URL_PATH);
+                $this->gets[] = $caminho;
+                if (str_ends_with($caminho, '/produtos')) {
+                    // Produtos do Horus: só o 1 e o 3.
+                    return Http::response(['data' => [['codigo_externo' => '1'], ['codigo_externo' => '3']], 'next_cursor' => null]);
+                }
+
                 // Lojas do Horus: só a 100 e a 300.
                 return Http::response(['data' => [['codigo_externo' => '100'], ['codigo_externo' => '300']], 'next_cursor' => null]);
             }
             $this->puts[] = ['url' => $r->url(), 'corpo' => $r->data()];
+            // O Horus recusa o par cujo produto ele não conhece (só tem o 1 e o 3).
+            $results = [];
+            foreach ($r['items'] as $i => $item) {
+                if (! in_array((string) $item['codigo_externo_produto'], ['1', '3'], true)) {
+                    $results[] = ['item' => $i + 1, 'result' => 'error', 'message' => 'Produto não encontrado.'];
+                }
+            }
 
-            return Http::response(['total' => count($r['items']), 'created' => count($r['items']), 'results' => []]);
+            return Http::response(['total' => count($r['items']), 'created' => count($r['items']) - count($results), 'results' => $results]);
         });
     }
 
@@ -70,10 +87,11 @@ class TradeMixTest extends TestCase
     }
 
     /** Liga/desliga as variáveis e relê o config/extrator.php, como no boot. */
-    private function perfilTrade(?string $mix, ?string $meses = null): void
+    private function perfilTrade(?string $mix, ?string $meses = null, ?string $soProdutosDoHorus = null): void
     {
         $this->variavel('EXTRATOR_TRADE_MIX', $mix);
         $this->variavel('ERP_MIX_MESES', $meses);
+        $this->variavel('ERP_MIX_SO_PRODUTOS_DO_HORUS', $soProdutosDoHorus);
         config(['extrator' => require config_path('extrator.php')]);
         config(['extrator.perfil' => 'trade', 'extrator.horus.url' => 'https://horus.teste/api/integracao/v1', 'extrator.horus.token' => 't', 'extrator.estado' => $this->pastaEstado]);
         $this->app->instance(FonteErp::class, $this->fonte());
@@ -211,6 +229,49 @@ class TradeMixTest extends TestCase
                 $this->assertArrayNotHasKey('ativo', $item);
             }
         }
+    }
+
+    public function test_sem_a_variavel_o_par_de_produto_fora_do_horus_vai_e_volta_recusado_como_antes(): void
+    {
+        $this->perfilTrade('true');
+        $this->erp = [$this->par(100, 1), $this->par(100, 9)];
+
+        $resultado = $this->sincronizador()->sincronizar('mix');
+
+        $this->assertFalse(config('extrator.rotas.mix.so_produtos_do_horus'));
+        $this->assertNotContains('/api/integracao/v1/produtos', $this->gets);
+        $this->assertSame(1, $resultado->totalRecusados);
+        $this->assertSame(0, $resultado->produtosForaDoHorus);
+        $this->assertCount(1, glob($this->pastaEstado.DIRECTORY_SEPARATOR.'recusados-*.jsonl') ?: []);
+
+        // Recusado sai do retrato: vai de novo na rodada seguinte.
+        $this->puts = [];
+        $this->sincronizador()->sincronizar('mix');
+        $this->assertSame([['codigo_externo_loja' => '100', 'codigo_externo_produto' => '9']], $this->paresMandados());
+    }
+
+    public function test_com_a_variavel_o_par_de_produto_fora_do_horus_nao_vai_nem_vira_recusado(): void
+    {
+        $this->perfilTrade('true', null, 'true');
+        $this->erp = [$this->par(100, 1), $this->par(100, 9), $this->par(300, 3), $this->par(300, 9), $this->par(200, 9)];
+
+        $resultado = $this->sincronizador()->sincronizar('mix');
+
+        $this->assertContains('/api/integracao/v1/produtos', $this->gets);
+        $this->assertSame([
+            ['codigo_externo_loja' => '100', 'codigo_externo_produto' => '1'],
+            ['codigo_externo_loja' => '300', 'codigo_externo_produto' => '3'],
+        ], $this->paresMandados());
+        $this->assertSame(0, $resultado->totalRecusados);
+        $this->assertSame(1, $resultado->foraDoHorus);
+        $this->assertSame(2, $resultado->produtosForaDoHorus);
+        $this->assertStringContainsString('2 de produtos que não estão no Horus (não enviados)', $resultado->resumo());
+        $this->assertSame([], glob($this->pastaEstado.DIRECTORY_SEPARATOR.'recusados-*.jsonl') ?: []);
+
+        // Rodada seguinte sem mudança: nada vai. Quando o produto 9 chega ao Horus, os pares dele vão como novos.
+        $this->puts = [];
+        $this->sincronizador()->sincronizar('mix');
+        $this->assertSame([], $this->puts);
     }
 
     public function test_a_rota_nao_inativa_sumido_e_filtra_lojas_do_horus(): void
