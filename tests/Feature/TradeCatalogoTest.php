@@ -170,6 +170,34 @@ class TradeCatalogoTest extends TestCase
         $this->assertEmpty(array_filter($agenda, fn ($c) => str_contains($c, '--grupo=cadastros')));
     }
 
+    public function test_completa_semanal_do_catalogo_sai_da_agenda_so_com_false(): void
+    {
+        $nome = 'EXTRATOR_CATALOGO_COMPLETA_SEMANAL';
+        try {
+            foreach ([null => true, 'true' => true, 'false' => false] as $valor => $temCompleta) {
+                if ($valor === '') {
+                    unset($_ENV[$nome], $_SERVER[$nome]);
+                    putenv($nome);
+                } else {
+                    $_ENV[$nome] = $_SERVER[$nome] = (string) $valor;
+                    putenv($nome.'='.$valor);
+                }
+                $this->perfilTrade('true');
+
+                $agenda = $this->agenda();
+
+                // A diária do catálogo continua em todos os casos; só a completa depende da variável.
+                $this->assertNotEmpty(array_filter($agenda, fn ($c) => str_ends_with($c, 'horus:sincronizar --grupo=catalogo')));
+                $this->assertSame($temCompleta, (bool) array_filter($agenda, fn ($c) => str_ends_with($c, 'horus:sincronizar --grupo=catalogo --completa')), "valor: {$valor}");
+                // A completa da equipe não depende desta variável.
+                $this->assertNotEmpty(array_filter($agenda, fn ($c) => str_ends_with($c, 'horus:sincronizar --grupo=equipe --completa')));
+            }
+        } finally {
+            unset($_ENV[$nome], $_SERVER[$nome]);
+            putenv($nome);
+        }
+    }
+
     public function test_o_forca_de_vendas_nao_ganha_o_grupo_catalogo(): void
     {
         $this->perfilTrade('true');

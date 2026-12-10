@@ -72,6 +72,8 @@ EXTRATOR_TRADE_MIX=false
 ERP_MIX_MESES=6
 # Só no trade: false tira a carga completa da equipe de domingo (ver "Carga completa semanal da equipe")
 EXTRATOR_EQUIPE_COMPLETA_SEMANAL=true
+# Só no trade com catálogo: false tira a carga completa do catálogo de domingo (ver "Catálogo de produtos no trade")
+EXTRATOR_CATALOGO_COMPLETA_SEMANAL=true
 # Os dois perfis: true responde o "Completar pelo ERP" do admin (ver "Completar a loja pelo ERP");
 # o token precisa do escopo consultas_loja:escrever
 ERP_CONSULTAR_LOJAS=false
@@ -170,7 +172,7 @@ Confira o que vai rodar e quando com `php artisan schedule:list`.
 | Perfil | Rotina |
 |---|---|
 | ambos | `--grupo=pedidos` a cada 15 min. Com `ERP_CONSULTAR_LOJAS=true`, também `horus:consultar-lojas` todo minuto (sem ela, nem entra na agenda) |
-| `trade` | `--grupo=equipe` todo dia 02:00; `--completa` domingo 03:00 (sai da agenda com `EXTRATOR_EQUIPE_COMPLETA_SEMANAL=false`). Com `EXTRATOR_TRADE_CATALOGO=true`, também `--grupo=catalogo` todo dia 01:00 (`--completa` domingo 05:00). Com `EXTRATOR_TRADE_MIX=true`, também `--grupo=mix` todo dia 04:00 (sem carga completa) |
+| `trade` | `--grupo=equipe` todo dia 02:00; `--completa` domingo 03:00 (sai da agenda com `EXTRATOR_EQUIPE_COMPLETA_SEMANAL=false`). Com `EXTRATOR_TRADE_CATALOGO=true`, também `--grupo=catalogo` todo dia 01:00 (`--completa` domingo 05:00, sai da agenda com `EXTRATOR_CATALOGO_COMPLETA_SEMANAL=false`). Com `EXTRATOR_TRADE_MIX=true`, também `--grupo=mix` todo dia 04:00 (sem carga completa) |
 | `forca_de_vendas` | `--grupo=cadastros` todo dia 02:00 (`--completa` domingo 03:00); `--grupo=comercial` a cada 30 min; `horus:enviar-pedidos` e `horus:enviar-clientes` a cada 5 min (não fazem nada com `ERP_GRAVAR_PEDIDOS=false` / `ERP_GRAVAR_CLIENTES=false`) |
 
 ### 8. Painel (opcional)
@@ -328,7 +330,10 @@ php artisan horus:consultar-lojas [--simular]     # responde o "Completar pelo E
   (`ERP_PRODUTOS_SO_FORCA_VENDAS`, `ERP_PRODUTOS_SO_REVENDA`). A inativação só atinge o que o
   extrator já mandou antes (o retrato), nunca o produto cadastrado à mão no Horus, e passa pela
   mesma trava de sumiço grande. O produto leva o preço de tabela da `ERP_REGIAO`. Primeira carga:
-  `php artisan horus:sincronizar --grupo=catalogo --simular` e confira antes de ligar.
+  `php artisan horus:sincronizar --grupo=catalogo --simular` e confira antes de ligar. A carga
+  completa de domingo 05:00 reenvia todos os produtos e desfaz a correção feita à mão no admin (nome,
+  marca); se a empresa corrige produto no admin, `EXTRATOR_CATALOGO_COMPLETA_SEMANAL=false` tira só
+  essa execução (a diária das 01:00 continua e manda o que mudou no Winthor).
 - **Mix comprado no `trade`** (`EXTRATOR_TRADE_MIX`, Praxis #566): desligado (padrão), o trade não
   mexe no mix, como antes. Ligado, o grupo `mix` lê na `PCPEDC`/`PCPEDI` os pares loja × produto
   faturados (`POSICAO = 'F'`, sem bonificação e sem item cortado por inteiro) nos últimos

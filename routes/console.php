@@ -27,10 +27,13 @@ if (config('extrator.perfil') === 'trade') {
 
     // Catálogo de produtos (EXTRATOR_TRADE_CATALOGO, Praxis #565): como os cadastros do
     // forca_de_vendas, de madrugada só o que mudou e domingo a carga completa. Fora dos horários da
-    // equipe para não somar a leitura no Oracle do cliente.
+    // equipe para não somar a leitura no Oracle do cliente. A completa desfaz a correção feita à mão
+    // no admin: EXTRATOR_CATALOGO_COMPLETA_SEMANAL=false tira só ela, a diária continua.
     if (config('extrator.trade_catalogo')) {
         Schedule::command('horus:sincronizar --grupo=catalogo')->description('Catálogo de produtos (só o que mudou)')->dailyAt('01:00')->withoutOverlapping(120);
-        Schedule::command('horus:sincronizar --grupo=catalogo --completa')->description('Catálogo de produtos (completa)')->weeklyOn(0, '05:00')->withoutOverlapping(240);
+        if (config('extrator.trade_catalogo_completa_semanal')) {
+            Schedule::command('horus:sincronizar --grupo=catalogo --completa')->description('Catálogo de produtos (completa)')->weeklyOn(0, '05:00')->withoutOverlapping(240);
+        }
     }
 
     // Mix comprado da loja (EXTRATOR_TRADE_MIX, Praxis #566): de madrugada, depois do catálogo (o

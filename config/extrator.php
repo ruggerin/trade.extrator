@@ -40,6 +40,12 @@ return [
     // inclusive. Ligado (padrão) = comportamento de antes.
     'trade_equipe_completa_semanal' => filter_var(env('EXTRATOR_EQUIPE_COMPLETA_SEMANAL', true), FILTER_VALIDATE_BOOL),
 
+    // Carga completa semanal do catálogo no perfil trade (só com `trade_catalogo`): domingo 05:00 o
+    // grupo `catalogo` roda com --completa e reenvia todos os produtos, o que desfaz a correção feita à
+    // mão no admin (nome, marca). false tira só essa execução; a diária das 01:00 (só o que mudou)
+    // continua todo dia, domingo inclusive. Ligado (padrão) = comportamento de antes.
+    'trade_catalogo_completa_semanal' => filter_var(env('EXTRATOR_CATALOGO_COMPLETA_SEMANAL', true), FILTER_VALIDATE_BOOL),
+
     'erp' => [
         // Conexão do config/database.php com o Oracle do Winthor.
         'conexao' => env('ERP_CONEXAO', 'winthor'),
