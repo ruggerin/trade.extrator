@@ -67,6 +67,8 @@ EXTRATOR_TRADE_CATALOGO=false
 # Só no trade: true acrescenta ao mix da loja o que ela comprou (ver "Mix comprado no trade")
 EXTRATOR_TRADE_MIX=false
 ERP_MIX_MESES=6
+# Só no trade: false tira a carga completa da equipe de domingo (ver "Carga completa semanal da equipe")
+EXTRATOR_EQUIPE_COMPLETA_SEMANAL=true
 
 # Oracle do Winthor: usuário SÓ DE LEITURA
 ERP_DB_HOST=
@@ -162,7 +164,7 @@ Confira o que vai rodar e quando com `php artisan schedule:list`.
 | Perfil | Rotina |
 |---|---|
 | ambos | `--grupo=pedidos` a cada 15 min |
-| `trade` | `--grupo=equipe` todo dia 02:00; `--completa` domingo 03:00. Com `EXTRATOR_TRADE_CATALOGO=true`, também `--grupo=catalogo` todo dia 01:00 (`--completa` domingo 05:00). Com `EXTRATOR_TRADE_MIX=true`, também `--grupo=mix` todo dia 04:00 (sem carga completa) |
+| `trade` | `--grupo=equipe` todo dia 02:00; `--completa` domingo 03:00 (sai da agenda com `EXTRATOR_EQUIPE_COMPLETA_SEMANAL=false`). Com `EXTRATOR_TRADE_CATALOGO=true`, também `--grupo=catalogo` todo dia 01:00 (`--completa` domingo 05:00). Com `EXTRATOR_TRADE_MIX=true`, também `--grupo=mix` todo dia 04:00 (sem carga completa) |
 | `forca_de_vendas` | `--grupo=cadastros` todo dia 02:00 (`--completa` domingo 03:00); `--grupo=comercial` a cada 30 min; `horus:enviar-pedidos` e `horus:enviar-clientes` a cada 5 min (não fazem nada com `ERP_GRAVAR_PEDIDOS=false` / `ERP_GRAVAR_CLIENTES=false`) |
 
 ### 8. Painel (opcional)
@@ -332,6 +334,16 @@ php artisan horus:enviar-clientes [--simular]     # cliente novo pedido pelo ven
   todos os pares de novo e devolveria ao mix o produto que alguém tirou à mão. Um par tirado à mão só
   volta se a loja parar de comprar e voltar a comprar depois. O token precisa do escopo
   `mix:escrever`. Primeira carga: `php artisan horus:sincronizar --grupo=mix --simular`.
+- **Carga completa semanal da equipe no `trade`** (`EXTRATOR_EQUIPE_COMPLETA_SEMANAL`, Praxis #567):
+  ligada (padrão), domingo 03:00 o grupo `equipe` roda com `--completa` e reenvia supervisores,
+  vendedores, carteira e rede de todas as lojas do Horus, mesmo sem mudança no Winthor. Com `false`,
+  essa execução extra sai da agenda e só ela: a diária das 02:00 (só o que mudou) continua rodando
+  todo dia, domingo inclusive, então a sincronização incremental não perde nada. Não trocamos a
+  completa por uma segunda execução incremental às 03:00 porque ela repetiria a das 02:00 sem nada
+  novo para mandar. O que se perde com `false` é a "faxina" semanal: edição feita à mão no admin
+  (carteira ou rede de uma loja) só é desfeita quando a loja muda no Winthor. Para forçar uma carga
+  completa de vez em quando: `php artisan horus:sincronizar --grupo=equipe --completa` (pergunte
+  antes, porque desfaz edições feitas à mão).
 - **Perfil `trade`:** cada loja vai inteira num lote, porque a API substitui a carteira de cada loja
   que recebe. Se a loja perde todos os RCAs no ERP, o Horus não é esvaziado: o vínculo antigo continua
   até a loja ganhar outro RCA.

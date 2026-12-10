@@ -18,7 +18,12 @@ Schedule::command('horus:sincronizar --grupo=pedidos')->description('Pedidos fat
 // só das lojas do Horus.
 if (config('extrator.perfil') === 'trade') {
     Schedule::command('horus:sincronizar --grupo=equipe')->description('Equipe, carteira e rede (só o que mudou)')->dailyAt('02:00')->withoutOverlapping(60);
-    Schedule::command('horus:sincronizar --grupo=equipe --completa')->description('Equipe, carteira e rede (completa)')->weeklyOn(0, '03:00')->withoutOverlapping(120);
+
+    // Carga completa semanal (EXTRATOR_EQUIPE_COMPLETA_SEMANAL, Praxis #567): reenvia carteira e rede
+    // de todas as lojas do Horus. Desligada, sai só esta execução; a diária acima já roda no domingo.
+    if (config('extrator.trade_equipe_completa_semanal')) {
+        Schedule::command('horus:sincronizar --grupo=equipe --completa')->description('Equipe, carteira e rede (completa)')->weeklyOn(0, '03:00')->withoutOverlapping(120);
+    }
 
     // Catálogo de produtos (EXTRATOR_TRADE_CATALOGO, Praxis #565): como os cadastros do
     // forca_de_vendas, de madrugada só o que mudou e domingo a carga completa. Fora dos horários da

@@ -34,6 +34,12 @@ return [
     // deixou de ser comprado). Desligado = comportamento de antes (o trade não mexe no mix).
     'trade_mix' => (bool) env('EXTRATOR_TRADE_MIX', false),
 
+    // Carga completa semanal da equipe no perfil trade (Praxis #567): domingo 03:00 o grupo `equipe`
+    // roda com --completa e reenvia carteira e rede de todas as lojas do Horus. false tira só essa
+    // execução extra da agenda; a diária das 02:00 (só o que mudou) continua todo dia, domingo
+    // inclusive. Ligado (padrão) = comportamento de antes.
+    'trade_equipe_completa_semanal' => filter_var(env('EXTRATOR_EQUIPE_COMPLETA_SEMANAL', true), FILTER_VALIDATE_BOOL),
+
     'erp' => [
         // Conexão do config/database.php com o Oracle do Winthor.
         'conexao' => env('ERP_CONEXAO', 'winthor'),
