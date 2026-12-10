@@ -50,7 +50,10 @@ No admin do Horus, com um usuário ADMIN: **Integrações → Nova integração*
 2. **Perfil `trade`:** mude para **Personalizado** e marque também **`lojas:ler`**. O extrator lê
    `GET /lojas` para saber quais lojas já existem no Horus; o perfil ERP pronto não traz esse escopo,
    e sem ele tudo para com **403**.
-3. Salve. O token aparece **uma vez só**: copie direto para o `.env` do servidor. Ele nunca vai para
+3. **"Completar pelo ERP"** (opcional, `ERP_CONSULTAR_LOJAS=true`): o token precisa do escopo
+   **`consultas_loja:escrever`** ("Consulta de loja no ERP"). Token que já existe não ganha o escopo
+   sozinho: edite a integração e marque.
+4. Salve. O token aparece **uma vez só**: copie direto para o `.env` do servidor. Ele nunca vai para
    o código nem para mensagem.
 
 ### 4. Preencher o `.env`
@@ -69,6 +72,9 @@ EXTRATOR_TRADE_MIX=false
 ERP_MIX_MESES=6
 # Só no trade: false tira a carga completa da equipe de domingo (ver "Carga completa semanal da equipe")
 EXTRATOR_EQUIPE_COMPLETA_SEMANAL=true
+# Os dois perfis: true responde o "Completar pelo ERP" do admin (ver "Completar a loja pelo ERP");
+# o token precisa do escopo consultas_loja:escrever
+ERP_CONSULTAR_LOJAS=false
 
 # Oracle do Winthor: usuário SÓ DE LEITURA
 ERP_DB_HOST=
@@ -163,7 +169,7 @@ Confira o que vai rodar e quando com `php artisan schedule:list`.
 
 | Perfil | Rotina |
 |---|---|
-| ambos | `--grupo=pedidos` a cada 15 min |
+| ambos | `--grupo=pedidos` a cada 15 min. Com `ERP_CONSULTAR_LOJAS=true`, também `horus:consultar-lojas` todo minuto (sem ela, nem entra na agenda) |
 | `trade` | `--grupo=equipe` todo dia 02:00; `--completa` domingo 03:00 (sai da agenda com `EXTRATOR_EQUIPE_COMPLETA_SEMANAL=false`). Com `EXTRATOR_TRADE_CATALOGO=true`, também `--grupo=catalogo` todo dia 01:00 (`--completa` domingo 05:00). Com `EXTRATOR_TRADE_MIX=true`, também `--grupo=mix` todo dia 04:00 (sem carga completa) |
 | `forca_de_vendas` | `--grupo=cadastros` todo dia 02:00 (`--completa` domingo 03:00); `--grupo=comercial` a cada 30 min; `horus:enviar-pedidos` e `horus:enviar-clientes` a cada 5 min (não fazem nada com `ERP_GRAVAR_PEDIDOS=false` / `ERP_GRAVAR_CLIENTES=false`) |
 
@@ -246,7 +252,7 @@ para o monitor avisar; uma rota que falha não impede as outras.
 | Sinal | Causa provável | O que fazer |
 |---|---|---|
 | `Horus 401` | Token errado, revogado ou pausado | Conferir no admin (Integrações) e gerar outro |
-| `Horus 403` | Falta escopo no token | No `trade`, quase sempre `lojas:ler` (passo 3) |
+| `Horus 403` | Falta escopo no token | No `trade`, quase sempre `lojas:ler` (passo 3); no `horus:consultar-lojas`, `consultas_loja:escrever` |
 | `Horus 422` em toda a rota | Campo obrigatório faltando na consulta | Ler a mensagem; ajustar o `.sql` da rota |
 | `ORA-12541` / `ORA-12514` | Oracle inacessível ou serviço errado | Host, porta e `ERP_DB_SERVICE_NAME` |
 | `ORA-01017` | Usuário ou senha do Oracle | `ERP_DB_USERNAME` / `ERP_DB_PASSWORD` |
@@ -270,6 +276,7 @@ php artisan horus:estrutura [TABELAS...]          # levanta a estrutura do ERP (
 php artisan horus:estrutura --procurar=ROTA       # tabelas com ROTA no nome
 php artisan horus:enviar-pedidos [--simular]      # pedido de venda do Horus para o Winthor
 php artisan horus:enviar-clientes [--simular]     # cliente novo pedido pelo vendedor para o Winthor
+php artisan horus:consultar-lojas [--simular]     # responde o "Completar pelo ERP" do admin (só leitura no ERP)
 ```
 
 ## Como se comporta
@@ -487,6 +494,38 @@ Por fim tira da fila a linha dos cadastros que o gestor recusou depois do erro n
   gravado de novo; o rejeitado é trocado pelo corrigido; linha de outro cadastro nunca é usada nem
   apagada. Precisa de `INSERT`/`DELETE` na `PCCLIENTFV` (`ERP_CONEXAO_CLIENTES`; sem ela, a conexão
   dos pedidos). **Validar numa base de homologação antes de ligar.**
+
+## Completar a loja pelo ERP (`ERP_CONSULTAR_LOJAS`)
+
+Os dois perfis, **desligado por padrão** (docs/165 do Horus, Praxis #564). No admin do Horus, quem
+edita a loja clica em **"Completar pelo ERP"** e digita o código do cliente. O Horus põe a consulta
+numa fila; o extrator (que só faz chamadas de saída) lê a fila a cada minuto, faz **um `SELECT` por
+código** no Winthor (`resources/sql/winthor/consulta-loja.sql`, bind `:codcli`) e devolve os dados.
+O admin mostra Horus × ERP campo a campo e a pessoa escolhe o que aplicar.
+
+```bash
+php artisan horus:consultar-lojas --simular   # lê a fila sem reservar, consulta o Winthor, mostra só os
+                                              # nomes dos campos e valida a resposta no Horus (dry_run)
+php artisan horus:consultar-lojas             # responde (só com ERP_CONSULTAR_LOJAS=true)
+```
+
+| Variável | Padrão | O quê |
+|---|---|---|
+| `ERP_CONSULTAR_LOJAS` | `false` | Liga a tarefa (todo minuto). Desligada, não entra na agenda. **O token precisa do escopo `consultas_loja:escrever`** (passo 3) |
+| `ERP_CONSULTAR_LOJAS_LIMITE` | `20` | Consultas por rodada (1 a 50) |
+| `ERP_CONEXAO_CONSULTA` | `ERP_CONEXAO` | Conexão do Oracle (só leitura; nenhuma permissão nova no usuário do Winthor) |
+
+- **O extrator nunca grava na loja** (não chama `PUT /lojas` aqui): quem aplica é a pessoa, no admin.
+  Coordenadas nunca vão (a localização da loja é de campo); coluna a mais no `.sql` fica fora.
+- Código com letra volta como erro sem ir ao banco ("No Winthor o código do cliente só tem números.");
+  erro do Oracle volta só com o código `ORA-`.
+- Log e painel só com contagens: "consultas de loja: 3 (2 encontradas, 1 não encontrada, 0 com erro)".
+  Nem o código do cliente, nem nome, CNPJ ou endereço. Fila vazia não escreve nada e some do
+  histórico do painel. Nada fica em `storage/app/extrator`.
+- O comando sai com erro (o painel e o monitor avisam) em `401`/`403` do Horus (token ou escopo),
+  Oracle fora do ar em todas as consultas da rodada ou Horus fora depois das tentativas.
+- Rodada repetida (o Horus caiu no meio) vai com a mesma `Idempotency-Key` e não grava duas vezes;
+  resposta para consulta expirada ou já respondida é descartada.
 
 ## Desenvolvimento
 
