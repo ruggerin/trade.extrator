@@ -144,6 +144,17 @@ return [
         'atividade_padrao' => env('ERP_CLIENTE_ATIVIDADE_PADRAO'),
     ],
 
+    // "Completar pelo ERP" do admin (docs/165 no Horus, Praxis #564): lê a fila de consultas no Horus,
+    // faz um SELECT por código no Winthor e devolve os dados. Vale nos dois perfis. Desligado (padrão)
+    // = não faz nada e não entra na agenda (comportamento de antes). O token precisa do escopo
+    // consultas_loja:escrever.
+    'consulta_lojas' => [
+        'ligado' => (bool) env('ERP_CONSULTAR_LOJAS', false),
+        'limite' => (int) env('ERP_CONSULTAR_LOJAS_LIMITE', 20),   // 1..50, consultas por rodada
+        'conexao' => env('ERP_CONEXAO_CONSULTA', env('ERP_CONEXAO', 'winthor')), // só leitura
+        'sql' => env('ERP_SQL', resource_path('sql/winthor')),     // usa <sql>/consulta-loja.sql
+    ],
+
     // Limite de memória do `horus:sincronizar` (chamado #35): a carga inteira não cabe nos 128 MB
     // padrão do PHP. Só sobe (php.ini com mais, ou -1, fica como está); vazio = não mexe.
     'memoria' => env('EXTRATOR_MEMORIA', '512M'),

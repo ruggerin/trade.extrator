@@ -29,6 +29,13 @@ class RegistroExecucoes
     /** Diagnóstico, não rotina: não entra no histórico. */
     private const IGNORADOS = ['horus:estrutura'];
 
+    /**
+     * Rodam todo minuto e quase sempre sem nada a fazer (docs/165 §6.4): terminou com código 0 sem
+     * nenhuma linha `[extrator]` = sai do histórico, senão as `manter` execuções viram horas de fila
+     * vazia. Com erro, fica sempre.
+     */
+    public const SO_COM_ATIVIDADE = ['horus:consultar-lojas'];
+
     private const LINHAS_POR_EXECUCAO = 40;
 
     /** Execução em andamento neste processo (um comando por processo no `schedule:run`). */
@@ -110,15 +117,24 @@ class RegistroExecucoes
 
     public function concluir(string $id, int $codigoSaida, CarbonInterface $agora): void
     {
-        $this->alterar(fn (array $lista) => array_map(function ($execucao) use ($id, $codigoSaida, $agora) {
+        $this->alterar(fn (array $lista) => array_values(array_filter(array_map(function ($execucao) use ($id, $codigoSaida, $agora) {
             if ($execucao['id'] === $id) {
                 $execucao['fim'] = $agora->toIso8601String();
                 $execucao['codigo_saida'] = $codigoSaida;
                 $execucao['situacao'] = $codigoSaida === 0 ? 'ok' : 'falhou';
+                if ($codigoSaida === 0 && ! $execucao['linhas'] && self::soComAtividade((string) $execucao['comando'])) {
+                    return null;
+                }
             }
 
             return $execucao;
-        }, $lista));
+        }, $lista))));
+    }
+
+    /** Comando (normalizado) que só fica no histórico quando fez alguma coisa. */
+    public static function soComAtividade(string $comando): bool
+    {
+        return in_array(strtok($comando, ' '), self::SO_COM_ATIVIDADE, true);
     }
 
     /**

@@ -11,7 +11,8 @@ use Carbon\Carbon;
  * campo ausente, então vazio e ausente dão no mesmo).
  *
  * Convenções das consultas:
- * - `VENDEDOR_1`, `VENDEDOR_2`... viram a lista `vendedores` da loja (rotas `lojas` e `carteira`);
+ * - `VENDEDOR_1`, `VENDEDOR_2`... viram a lista `vendedores` da loja (rotas `lojas`, `carteira` e a
+ *   `consulta-loja` do "Completar pelo ERP");
  * - `PLANOS` da cobrança, `FILIAIS` do plano e `PLANOS_PERMITIDOS` da loja vêm separados por "|"
  *   (ex.: LISTAGG) e viram lista — vazio = lista vazia, que a API entende como "qualquer";
  * - em `pedidos`, uma linha por item: colunas `ITEM_*` são do item, as outras do cabeçalho, e as
@@ -74,7 +75,7 @@ final class Mapeador
                 $item[$campo] = $convertido;
             }
         }
-        if (in_array($rota, ['lojas', 'carteira', 'conferencia-lojas'], true) && $vendedores) {
+        if (in_array($rota, ['lojas', 'carteira', 'conferencia-lojas', 'consulta-loja'], true) && $vendedores) {
             $item['vendedores'] = array_values(array_unique($vendedores));
         }
         // Título aberto vai com pago_em vazio: se ele foi pago e o pagamento estornado no ERP, o

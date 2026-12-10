@@ -47,7 +47,8 @@ class Agenda
                 'travada' => $travada,
                 // Presa: a trava existe, mas nada está rodando (o processo morreu ou nunca registrou).
                 'trava_presa' => $travada && ! $rodando,
-                'atrasada' => ! $rodando && $ultima !== null && $previsto !== null
+                // A que só fica no histórico com atividade (fila vazia some) não tem como saber se atrasou.
+                'atrasada' => ! $rodando && $ultima !== null && $previsto !== null && ! RegistroExecucoes::soComAtividade($comando)
                     && Carbon::parse($ultima['inicio'])->lt($previsto->copy()->subMinute())
                     && $previsto->diffInMinutes($agora, true) >= self::FOLGA_MINUTOS,
                 'previsto' => $previsto,

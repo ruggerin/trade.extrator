@@ -57,6 +57,11 @@ if (config('extrator.perfil') !== 'trade') {
     Schedule::command('horus:enviar-clientes')->description('Clientes novos para o Winthor')->everyFiveMinutes()->withoutOverlapping(30);
 }
 
+// "Completar pelo ERP" do admin (docs/165): a pessoa espera na tela, por isso todo minuto. Sem ERP_CONSULTAR_LOJAS, não entra na agenda.
+if (config('extrator.consulta_lojas.ligado')) {
+    Schedule::command('horus:consultar-lojas')->description('Consultas de loja do admin')->everyMinute()->withoutOverlapping(5);
+}
+
 if (config('mcp.habilitado')) {
     // Log de uso do MCP: guarda MCP_LOGS_DIAS (docs/133 §3.4).
     Schedule::command('model:prune', ['--model' => [\App\Models\McpLog::class]])->description('Limpa o log de uso do MCP')->dailyAt('04:30');
