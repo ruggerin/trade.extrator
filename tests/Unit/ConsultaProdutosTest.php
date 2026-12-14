@@ -84,4 +84,12 @@ class ConsultaProdutosTest extends TestCase
 
         $this->assertSame($esperado, array_map('strval', $st->fetchAll(PDO::FETCH_KEY_PAIR)));
     }
+
+    public function test_departamento_secao_e_marca_vao_sem_nome_repetido(): void
+    {
+        $fonte = \App\Erp\Winthor\WinthorFonte::daConfiguracao();
+        foreach (['departamentos', 'secoes', 'marcas'] as $rota) {
+            $this->assertMatchesRegularExpression('/^SELECT DISTINCT TRIM\(/', $fonte->consulta($rota), $rota);
+        }
+    }
 }
