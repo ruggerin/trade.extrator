@@ -28,6 +28,13 @@ return [
     // Horus. Desligado = comportamento de antes (o trade não manda produto).
     'trade_catalogo' => (bool) env('EXTRATOR_TRADE_CATALOGO', false),
 
+    // Catálogo do trade só com produto novo (chamado #59): com `trade_catalogo` ligado, o grupo
+    // `catalogo` passa a mandar só o produto (e as embalagens dele) que ainda não está no Horus, sem
+    // departamento, seção nem marca (a classificação do Horus é montada à mão; a do Winthor é outra).
+    // Nunca atualiza nem inativa produto que já existe. Produto inativo no Winthor não é criado.
+    // O token precisa de produtos:ler. Desligado (padrão) = a carga completa de antes.
+    'trade_catalogo_so_novos' => (bool) env('EXTRATOR_TRADE_CATALOGO_SO_NOVOS', false),
+
     // Mix comprado da loja no perfil trade (Praxis #566): liga o grupo `mix`, que acrescenta ao mix
     // da loja no Horus (PUT /mix, sem `replace`) os produtos que ela comprou nos últimos
     // `erp.mix_meses` meses, só das lojas do Horus. Nunca apaga do mix (nem o curado à mão, nem o que
@@ -226,6 +233,11 @@ return [
         'embalagens' => ['lote' => 500, 'incremental' => false, 'chave' => ['codigo_externo_produto', 'codigo_barras'], 'sumido_inativa' => true],
         // Preço só o que mudou (PCTABPR.DTULTALTPVENDA); domingo vai tudo.
         'precos' => ['lote' => 5000, 'incremental' => true],
+        // Catálogo do trade só com produto novo (EXTRATOR_TRADE_CATALOGO_SO_NOVOS, chamado #59): mesma
+        // consulta de produtos/embalagens, só o que não está no Horus (`so_produtos_novos`), sem a
+        // classificação do Winthor (`so_interno`) e sem `sumido_inativa`.
+        'produtos-novos' => ['lote' => 500, 'incremental' => false, 'chave' => ['codigo_externo'], 'consulta' => 'produtos', 'endpoint' => 'produtos', 'so_produtos_novos' => true, 'campo_produto' => 'codigo_externo', 'so_interno' => ['departamento', 'secao', 'marca']],
+        'embalagens-novas' => ['lote' => 500, 'incremental' => false, 'chave' => ['codigo_externo_produto', 'codigo_barras'], 'consulta' => 'embalagens', 'endpoint' => 'embalagens', 'so_produtos_novos' => true],
         'produtos-filiais' => ['lote' => 5000, 'incremental' => false, 'chave' => ['codigo_externo_produto', 'filial']],
         // Metas do RCA (PCMETA), mês atual e anterior, depois de vendedores, departamentos, seções e
         // produtos. Sem `sumido_inativa`: na virada do mês o mais antigo sai da consulta e inativar
@@ -267,7 +279,10 @@ return [
         // desconhecido, então eles vão antes (a ordem da carga é a de `rotas`). Sem a camada comercial
         // (preço por região, estoque, crédito): isso é da força de vendas. O produto leva o preço de
         // tabela da ERP_REGIAO, como no forca_de_vendas.
-        'catalogo' => ['departamentos', 'secoes', 'marcas', 'produtos', 'embalagens'],
+        // Com EXTRATOR_TRADE_CATALOGO_SO_NOVOS, só o produto novo e as embalagens dele (chamado #59).
+        'catalogo' => (bool) env('EXTRATOR_TRADE_CATALOGO_SO_NOVOS', false)
+            ? ['produtos-novos', 'embalagens-novas']
+            : ['departamentos', 'secoes', 'marcas', 'produtos', 'embalagens'],
         // Empresa de trade com mix comprado (EXTRATOR_TRADE_MIX, Praxis #566). O produto precisa já
         // estar no Horus (o par com produto desconhecido é recusado e tentado de novo na próxima).
         'mix' => ['mix'],

@@ -54,6 +54,9 @@ class Sincronizador
     /** @var array<string, true>|null códigos dos produtos do Horus, lidos uma vez por execução */
     private ?array $produtosDoHorus = null;
 
+    /** @var array<string, true> produtos novos lidos nesta execução (só eles levam embalagem, chamado #59) */
+    private array $produtosNovos = [];
+
     public function __construct(
         private readonly FonteErp $fonte,
         private readonly ClienteHorus $horus,
@@ -101,7 +104,7 @@ class Sincronizador
                 $desde = $this->primeiraCarga;
             }
             $foraDoHorus = 0;
-            $itens = $this->fonte->ler($rota, $desde);
+            $itens = $this->fonte->ler($config['consulta'] ?? $rota, $desde);
             if ($config['so_lojas_do_horus'] ?? false) {
                 $itens = $this->soLojasDoHorus($itens, $foraDoHorus, $config['campo_loja'] ?? 'codigo_externo_loja');
             }
@@ -151,13 +154,19 @@ class Sincronizador
         $nomeRetrato = $config['retrato'] ?? $rota;
         $comparacao = new Comparacao((array) $config['chave'], $this->estado->retrato($nomeRetrato));
         $foraDoHorus = 0;
-        $itens = $this->fonte->ler($rota, null);
+        $itens = $this->fonte->ler($config['consulta'] ?? $rota, null);
         if ($config['so_lojas_do_horus'] ?? false) {
             $itens = $this->soLojasDoHorus($itens, $foraDoHorus, $config['campo_loja'] ?? 'codigo_externo_loja');
         }
         $foraDoCatalogo = 0;
         if ($config['so_produtos_do_horus'] ?? false) {
             $itens = $this->soProdutosDoHorus($itens, $foraDoCatalogo, $config['campo_produto'] ?? 'codigo_externo_produto');
+        }
+        if ($config['so_produtos_novos'] ?? false) {
+            $itens = $this->soProdutosNovos($itens, $config['campo_produto'] ?? 'codigo_externo_produto');
+        }
+        if ($config['so_interno'] ?? []) {
+            $itens = $this->semCamposInternos($itens, (array) $config['so_interno']);
         }
         $endpoint = $config['endpoint'] ?? $rota;
         $mudaram = $comparacao->filtrar($itens, $completa);
@@ -252,6 +261,49 @@ class Sincronizador
      */
     private function soProdutosDoHorus(iterable $itens, int &$fora, string $campoProduto): \Generator
     {
+        $doHorus = $this->produtosDoHorus();
+        foreach ($itens as $item) {
+            if (isset($doHorus[(string) ($item[$campoProduto] ?? '')])) {
+                yield $item;
+            } else {
+                $fora++;
+            }
+        }
+    }
+
+    /**
+     * Catálogo do trade só com produto novo (chamado #59): passa só o item cujo produto ainda não está
+     * no Horus e, no próprio produto, só o ativo (não cria produto já inativo no Winthor). A lista do
+     * Horus é lida uma vez por execução, antes de criar. A embalagem só vai para o produto novo lido
+     * nesta execução (o grupo `catalogo` roda produtos antes de embalagens): a do produto inativo no
+     * Winthor, que não foi criado, voltaria recusada todo dia.
+     *
+     * @param  iterable<array<string, mixed>>  $itens
+     * @return \Generator<array<string, mixed>>
+     */
+    private function soProdutosNovos(iterable $itens, string $campoProduto): \Generator
+    {
+        $doHorus = $this->produtosDoHorus();
+        foreach ($itens as $item) {
+            if (isset($doHorus[(string) ($item[$campoProduto] ?? '')])) {
+                continue;
+            }
+            $codigo = (string) ($item[$campoProduto] ?? '');
+            if ($campoProduto === 'codigo_externo') {
+                if (($item['ativo'] ?? true) === false) {
+                    continue;
+                }
+                $this->produtosNovos[$codigo] = true;
+            } elseif (! isset($this->produtosNovos[$codigo])) {
+                continue;
+            }
+            yield $item;
+        }
+    }
+
+    /** @return array<string, true> códigos dos produtos do Horus (GET /produtos, escopo produtos:ler) */
+    private function produtosDoHorus(): array
+    {
         if ($this->produtosDoHorus === null) {
             $this->produtosDoHorus = [];
             foreach ($this->horus->ler('produtos', [], 500) as $produto) {
@@ -260,13 +312,8 @@ class Sincronizador
                 }
             }
         }
-        foreach ($itens as $item) {
-            if (isset($this->produtosDoHorus[(string) ($item[$campoProduto] ?? '')])) {
-                yield $item;
-            } else {
-                $fora++;
-            }
-        }
+
+        return $this->produtosDoHorus;
     }
 
     /**

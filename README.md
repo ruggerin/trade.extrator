@@ -67,6 +67,9 @@ HORUS_TOKEN=<token do passo 3>
 EXTRATOR_PERFIL=trade
 # Só no trade: true manda também o catálogo de produtos (ver "Catálogo de produtos no trade")
 EXTRATOR_TRADE_CATALOGO=false
+# Só no trade com catálogo: true só CRIA o produto que falta no Horus, sem departamento, seção e
+# marca, e nunca atualiza nem inativa os que já existem (token com produtos:ler). Via Certa: true
+EXTRATOR_TRADE_CATALOGO_SO_NOVOS=false
 # Só no trade: true acrescenta ao mix da loja o que ela comprou (ver "Mix comprado no trade")
 EXTRATOR_TRADE_MIX=false
 ERP_MIX_MESES=6
@@ -344,7 +347,12 @@ php artisan horus:consultar-lojas [--simular]     # responde o "Completar pelo E
   `ERP_PRODUTOS_SO_REVENDA=true`** (só produto de revenda; decisão de 10/12/2026). A inativação só atinge o que o
   extrator já mandou antes (o retrato), nunca o produto cadastrado à mão no Horus, e passa pela
   mesma trava de sumiço grande. O produto leva o preço de tabela da `ERP_REGIAO`. Primeira carga:
-  `php artisan horus:sincronizar --grupo=catalogo --simular` e confira antes de ligar. A carga
+  `php artisan horus:sincronizar --grupo=catalogo --simular` e confira antes de ligar.
+  **Classificação feita à mão no Horus** (Via Certa: o departamento do Winthor é a indústria):
+  `EXTRATOR_TRADE_CATALOGO_SO_NOVOS=true` (chamado #59) troca o grupo por `produtos-novos` e
+  `embalagens-novas`. Vai só o produto ativo que ainda não está no Horus (lido em `GET /produtos`,
+  escopo `produtos:ler`), sem departamento, seção e marca (classifique no admin), e as embalagens
+  dele. Produto que já existe nunca é atualizado nem inativado. A carga
   completa de domingo 05:00 reenvia todos os produtos e desfaz a correção feita à mão no admin (nome,
   marca); se a empresa corrige produto no admin, `EXTRATOR_CATALOGO_COMPLETA_SEMANAL=false` tira só
   essa execução (a diária das 01:00 continua e manda o que mudou no Winthor).

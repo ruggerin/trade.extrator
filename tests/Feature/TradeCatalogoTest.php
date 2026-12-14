@@ -51,6 +51,7 @@ class TradeCatalogoTest extends TestCase
     protected function tearDown(): void
     {
         $this->variavel(null);
+        $this->soNovos(null);
         parent::tearDown();
     }
 
@@ -205,6 +206,50 @@ class TradeCatalogoTest extends TestCase
 
         $this->assertSame(['cadastros', 'comercial', 'pedidos'], config('extrator.perfis.forca_de_vendas'));
         $this->assertFalse($this->agendaTemCatalogo());
+    }
+
+    private function soNovos(?string $valor): void
+    {
+        $nome = 'EXTRATOR_TRADE_CATALOGO_SO_NOVOS';
+        if ($valor === null) {
+            unset($_ENV[$nome], $_SERVER[$nome]);
+            putenv($nome);
+        } else {
+            $_ENV[$nome] = $_SERVER[$nome] = $valor;
+            putenv($nome.'='.$valor);
+        }
+    }
+
+    public function test_so_novos_cria_so_o_produto_que_falta_sem_classificacao_e_nunca_atualiza_nem_inativa(): void
+    {
+        $this->soNovos('true');
+        $this->perfilTrade('true');
+        $produto = fn (int $codigo, int $ativo) => ['CODIGO_EXTERNO' => $codigo, 'DESCRICAO' => "PRODUTO INVENTADO {$codigo}", 'DEPARTAMENTO' => 'INDUSTRIA FICTICIA', 'SECAO' => 'SECAO FICTICIA', 'MARCA' => 'MARCA FICTICIA', 'ATIVO' => $ativo];
+        $embalagem = fn (int $codigo) => ['CODIGO_EXTERNO_PRODUTO' => $codigo, 'CODIGO_BARRAS' => "789{$codigo}", 'ATIVO' => 1];
+        // O "Horus" já tem o 100 (GET /produtos do setUp). O 300 está inativo no Winthor.
+        $this->erp = [
+            'produtos' => [$produto(100, 1), $produto(200, 1), $produto(300, 0)],
+            'embalagens' => [$embalagem(100), $embalagem(200), $embalagem(300)],
+        ];
+
+        $this->assertSame(['produtos-novos', 'embalagens-novas'], config('extrator.grupos.catalogo'));
+        $this->artisan('horus:sincronizar', ['--grupo' => 'catalogo'])->assertSuccessful();
+
+        // Nada de departamento, seção ou marca do Winthor; só o 200, sem a classificação.
+        $this->assertSame(['produtos', 'embalagens'], $this->lidas);
+        $this->assertSame(['produtos', 'embalagens'], array_column($this->lotes, 'rota'));
+        $this->assertSame(['200'], array_column($this->lotes[0]['itens'], 'codigo_externo'));
+        $this->assertArrayNotHasKey('departamento', $this->lotes[0]['itens'][0]);
+        $this->assertArrayNotHasKey('secao', $this->lotes[0]['itens'][0]);
+        $this->assertArrayNotHasKey('marca', $this->lotes[0]['itens'][0]);
+        $this->assertSame(['200'], array_column($this->lotes[1]['itens'], 'codigo_externo_produto'));
+
+        // Sumiu tudo do Winthor: com só novos, nada é inativado.
+        $this->lotes = [];
+        $this->lidas = [];
+        $this->erp = [];
+        $this->artisan('horus:sincronizar', ['--grupo' => 'catalogo'])->assertSuccessful();
+        $this->assertSame([], $this->lotes);
     }
 
     public function test_carga_do_catalogo_cria_atualiza_e_inativa_so_o_que_o_extrator_mandou(): void

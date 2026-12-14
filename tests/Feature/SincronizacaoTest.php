@@ -248,8 +248,8 @@ class SincronizacaoTest extends TestCase
     public function test_todas_as_rotas_tem_consulta_e_so_passam_os_parametros_usados(): void
     {
         $fonte = WinthorFonte::daConfiguracao();
-        foreach (array_keys(config('extrator.rotas')) as $rota) {
-            $sql = $fonte->consulta($rota);
+        foreach (config('extrator.rotas') as $rota => $config) {
+            $sql = $fonte->consulta($config['consulta'] ?? $rota);
             $this->assertStringNotContainsString('--', $sql, $rota);
             $this->assertStringEndsNotWith(';', $sql, $rota);
             foreach (array_keys($fonte->binds($sql, null)) as $nome) {
