@@ -59,7 +59,28 @@ class Sincronizador
         private readonly ClienteHorus $horus,
         private readonly Estado $estado,
         private readonly array $rotas,
+        private readonly ?CarbonInterface $primeiraCarga = null,
     ) {}
+
+    /**
+     * `ERP_PRIMEIRA_CARGA_DESDE` (chamado #58), ou null quando vazia. Data inválida derruba a execução
+     * com a mensagem para quem opera, em vez de ler o histórico inteiro sem avisar.
+     */
+    public static function primeiraCargaDaConfiguracao(): ?CarbonInterface
+    {
+        $valor = config('extrator.erp.primeira_carga_desde');
+        if ($valor === null || $valor === '') {
+            return null;
+        }
+        $data = preg_match('/^\d{4}-\d{2}-\d{2}$/', (string) $valor) === 1
+            ? \Carbon\Carbon::createFromFormat('!Y-m-d', (string) $valor)
+            : false;
+        if (! $data || $data->format('Y-m-d') !== $valor) {
+            throw new InvalidArgumentException('ERP_PRIMEIRA_CARGA_DESDE inválida: use AAAA-MM-DD (ex.: 2026-11-01).');
+        }
+
+        return $data;
+    }
 
     /** @return list<string> */
     public function rotasConhecidas(): array
@@ -75,6 +96,10 @@ class Sincronizador
 
         if (! isset($config['chave']) || ($config['incremental'] ?? false)) {
             $desde = ! $completa && ($config['incremental'] ?? false) ? $this->estado->marca($rota) : null;
+            // Primeira carga e --completa de pedidos/entregas não voltam antes da data configurada.
+            if (($config['primeira_carga'] ?? false) && $this->primeiraCarga !== null && ($desde === null || $desde->lt($this->primeiraCarga))) {
+                $desde = $this->primeiraCarga;
+            }
             $foraDoHorus = 0;
             $itens = $this->fonte->ler($rota, $desde);
             if ($config['so_lojas_do_horus'] ?? false) {

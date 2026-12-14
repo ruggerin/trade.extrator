@@ -45,8 +45,8 @@ class SincronizarCommand extends Command
         self::subirMemoria((string) config('extrator.memoria'));
 
         try {
-            $sincronizador = new Sincronizador($fonte, ClienteHorus::daConfiguracao(), Estado::daConfiguracao(), (array) config('extrator.rotas'));
-        } catch (ErroHorus $e) {
+            $sincronizador = new Sincronizador($fonte, ClienteHorus::daConfiguracao(), Estado::daConfiguracao(), (array) config('extrator.rotas'), Sincronizador::primeiraCargaDaConfiguracao());
+        } catch (ErroHorus|\InvalidArgumentException $e) {
             $this->error($e->getMessage());
 
             return self::FAILURE;

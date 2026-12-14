@@ -91,6 +91,10 @@ ERP_DB_PASSWORD=
 # Fuso do ERP
 APP_TIMEZONE=America/Manaus
 
+# Os dois perfis: pedidos e entregas só a partir desta data na primeira carga e no --completa
+# (AAAA-MM-DD; vazio = o histórico inteiro, desde 1900). Preencha antes da primeira carga.
+ERP_PRIMEIRA_CARGA_DESDE=2026-11-01
+
 # Só no forca_de_vendas
 ERP_FILIAL=1
 ERP_REGIAO=1
@@ -144,6 +148,11 @@ Nada nesta etapa grava no Horus nem no Winthor.
    ```
 
 ### 6. Primeira carga
+
+Antes, preencha `ERP_PRIMEIRA_CARGA_DESDE` (por exemplo, o 1º dia do mês anterior). Sem ela, a primeira
+leitura de pedidos e entregas (e todo `--completa` dessas rotas) lê a `PCPEDC` desde 1900: na Via
+Certa isso passou de 15 minutos. Com ela, também não vai entrega de pedido anterior à data, que o
+Horus recusaria por não conhecer o pedido. Os outros incrementais (títulos e preços) não usam a data.
 
 ```bash
 php artisan horus:sincronizar --completa

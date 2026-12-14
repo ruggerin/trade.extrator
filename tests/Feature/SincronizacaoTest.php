@@ -161,6 +161,90 @@ class SincronizacaoTest extends TestCase
         $this->assertSame([], glob($this->pasta.DIRECTORY_SEPARATOR.'recusados-*.jsonl') ?: []);
     }
 
+    // ——— Primeira carga de pedidos e entregas (ERP_PRIMEIRA_CARGA_DESDE, chamados #58 e #65) ———
+
+    private function comPrimeiraCarga(?string $data): Sincronizador
+    {
+        return new Sincronizador(
+            $this->fonte(),
+            new ClienteHorus('https://horus.teste/api/integracao/v1', 't', 10, [1], fn () => null),
+            new Estado($this->pasta),
+            [
+                'pedidos' => ['lote' => 100, 'incremental' => true, 'primeira_carga' => true],
+                'titulos' => ['lote' => 100, 'incremental' => true],
+            ],
+            $data ? Carbon::parse($data) : null,
+        );
+    }
+
+    public function test_primeira_carga_le_a_partir_da_data_e_o_completa_nao_volta_antes_dela(): void
+    {
+        $this->horusAceita();
+        Carbon::setTestNow('2026-12-12 09:35:00');
+        $this->comPrimeiraCarga('2026-11-01')->sincronizar('pedidos');
+        Carbon::setTestNow('2026-12-12 09:50:00');
+        $this->comPrimeiraCarga('2026-11-01')->sincronizar('pedidos');
+        $this->comPrimeiraCarga('2026-11-01')->sincronizar('pedidos', completa: true);
+        // Rota sem `primeira_carga` (títulos: os abertos vão sempre) continua sem piso.
+        $this->comPrimeiraCarga('2026-11-01')->sincronizar('titulos');
+
+        $this->assertSame('2026-11-01', substr((string) $this->lidas[0]['desde'], 0, 10));
+        $this->assertSame('2026-12-12T09:35:00', substr((string) $this->lidas[1]['desde'], 0, 19));
+        $this->assertSame('2026-11-01', substr((string) $this->lidas[2]['desde'], 0, 10));
+        $this->assertNull($this->lidas[3]['desde']);
+        Carbon::setTestNow();
+    }
+
+    public function test_sem_a_variavel_a_primeira_carga_le_tudo_como_antes(): void
+    {
+        $this->horusAceita();
+        $this->comPrimeiraCarga(null)->sincronizar('pedidos');
+        $this->comPrimeiraCarga(null)->sincronizar('pedidos', completa: true);
+
+        $this->assertNull($this->lidas[0]['desde']);
+        $this->assertNull($this->lidas[1]['desde']);
+    }
+
+    public function test_data_da_primeira_carga_valida_o_formato(): void
+    {
+        config(['extrator.erp.primeira_carga_desde' => null]);
+        $this->assertNull(Sincronizador::primeiraCargaDaConfiguracao());
+        config(['extrator.erp.primeira_carga_desde' => '2026-11-01']);
+        $this->assertSame('2026-11-01 00:00:00', Sincronizador::primeiraCargaDaConfiguracao()->format('Y-m-d H:i:s'));
+        foreach (['01/11/2026', '2026-13-01', '2026-11-31', 'ontem'] as $invalida) {
+            config(['extrator.erp.primeira_carga_desde' => $invalida]);
+            try {
+                Sincronizador::primeiraCargaDaConfiguracao();
+                $this->fail("aceitou {$invalida}");
+            } catch (\InvalidArgumentException $e) {
+                $this->assertStringContainsString('AAAA-MM-DD', $e->getMessage());
+            }
+        }
+    }
+
+    public function test_comando_com_data_invalida_sai_com_erro_claro_sem_ler_o_erp(): void
+    {
+        config(['extrator.erp.primeira_carga_desde' => '01/11/2026', 'extrator.horus.url' => 'https://horus.teste/api/integracao/v1', 'extrator.horus.token' => 't', 'extrator.estado' => $this->pasta]);
+        $this->app->instance(FonteErp::class, $this->fonte());
+
+        $this->artisan('horus:sincronizar', ['rotas' => ['pedidos'], '--simular' => true])
+            ->expectsOutputToContain('ERP_PRIMEIRA_CARGA_DESDE inválida')
+            ->assertFailed();
+        $this->assertSame([], $this->lidas);
+    }
+
+    public function test_entregas_filtram_pela_data_do_pedido_da_primeira_carga(): void
+    {
+        $sql = WinthorFonte::daConfiguracao()->consulta('entregas');
+        $this->assertStringContainsString("GREATEST(NVL(C.DTFAT, C.DATA), C.DATA) >= TO_DATE(:primeira_carga, 'YYYY-MM-DD') - 1", $sql);
+        $this->assertSame('1900-01-01', WinthorFonte::daConfiguracao()->binds($sql, null)['primeira_carga']);
+
+        config(['extrator.erp.primeira_carga_desde' => '2026-11-01']);
+        $this->assertSame('2026-11-01', WinthorFonte::daConfiguracao()->binds($sql, null)['primeira_carga']);
+        // A consulta de pedidos não usa o bind (o piso entra pelo :desde).
+        $this->assertArrayNotHasKey('primeira_carga', WinthorFonte::daConfiguracao()->binds(WinthorFonte::daConfiguracao()->consulta('pedidos'), null));
+    }
+
     public function test_todas_as_rotas_tem_consulta_e_so_passam_os_parametros_usados(): void
     {
         $fonte = WinthorFonte::daConfiguracao();

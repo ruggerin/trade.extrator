@@ -76,6 +76,11 @@ return [
         // Janela do mix comprado (Praxis #566, rota `mix`): meses de faturamento lidos na PCPEDC
         // (bind `:mix_meses` do mix.sql). Mínimo 1: a consulta nunca roda sem filtro de data.
         'mix_meses' => max(1, (int) env('ERP_MIX_MESES', 6)),
+        // Data da primeira carga de pedidos e entregas (chamados #58 e #65), AAAA-MM-DD: sem marca
+        // gravada, e em todo --completa, essas rotas leem a partir daqui em vez de 01/01/1900 (o
+        // histórico inteiro da PCPEDC). A entrega também só vai para pedido desta data em diante (o
+        // pedido anterior nunca foi ao Horus e a entrega voltaria recusada). Vazio (padrão) = como antes.
+        'primeira_carga_desde' => env('ERP_PRIMEIRA_CARGA_DESDE') ?: null,
     ],
 
     /*
@@ -228,8 +233,9 @@ return [
         'metas' => ['lote' => 5000, 'incremental' => false, 'chave' => ['codigo_externo_vendedor', 'periodo', 'tipo', 'departamento', 'secao', 'codigo_externo_produto']],
         // `so_lojas_do_horus`: empresa de trade (docs/125), que não recebe os clientes do ERP; manda só
         // o pedido e a entrega das lojas que já estão no Horus.
-        'pedidos' => ['lote' => 100, 'incremental' => true, 'so_lojas_do_horus' => (bool) env('ERP_SO_LOJAS_DO_HORUS', env('EXTRATOR_PERFIL') === 'trade')],
-        'entregas' => ['lote' => 500, 'incremental' => true, 'so_interno' => ['codigo_externo_loja'], 'so_lojas_do_horus' => (bool) env('ERP_SO_LOJAS_DO_HORUS', env('EXTRATOR_PERFIL') === 'trade')],
+        // `primeira_carga`: sem marca ou no --completa, não lê antes de ERP_PRIMEIRA_CARGA_DESDE.
+        'pedidos' => ['lote' => 100, 'incremental' => true, 'primeira_carga' => true, 'so_lojas_do_horus' => (bool) env('ERP_SO_LOJAS_DO_HORUS', env('EXTRATOR_PERFIL') === 'trade')],
+        'entregas' => ['lote' => 500, 'incremental' => true, 'primeira_carga' => true, 'so_interno' => ['codigo_externo_loja'], 'so_lojas_do_horus' => (bool) env('ERP_SO_LOJAS_DO_HORUS', env('EXTRATOR_PERFIL') === 'trade')],
         // Carteira loja × RCA para a empresa de trade (docs/129 F1): sem mexer no cadastro da loja,
         // só das lojas do Horus. Lê uma linha por loja (com a lista de RCAs) e manda um par por RCA,
         // nunca partindo a loja entre dois lotes: a API substitui a carteira de cada loja do lote.
