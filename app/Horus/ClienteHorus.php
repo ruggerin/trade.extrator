@@ -35,6 +35,11 @@ class ClienteHorus
         if ($url === '' || $token === '') {
             throw new ErroHorus('Configure HORUS_URL e HORUS_TOKEN no .env do extrator.');
         }
+        // Só o host dava "Horus 404: The route lojas could not be found" em todo comando (chamado #62).
+        $caminho = rtrim((string) parse_url($url, PHP_URL_PATH), '/');
+        if (preg_match('#/api/integracao/v\d+$#', $caminho) !== 1) {
+            throw new ErroHorus('HORUS_URL tem que terminar em /api/integracao/v1 (ex.: https://api.do.horus/api/integracao/v1). Conferir o .env do extrator.');
+        }
 
         return new self($url, $token, (int) config('extrator.horus.timeout'), (array) config('extrator.horus.esperas'));
     }

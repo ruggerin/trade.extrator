@@ -117,6 +117,9 @@ class Sincronizador
         if (! $simular) {
             $this->estado->avancar($rota, $inicio);
         }
+        if ($resultado->rota !== $rota) {
+            $resultado->nome = $rota;
+        }
 
         return $resultado;
     }

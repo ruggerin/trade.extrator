@@ -101,11 +101,17 @@ class ResultadoEnvio
         }
     }
 
+    /**
+     * Nome da rota no resumo quando ela usa o endpoint de outra (`lojas-rede` vai para `PUT /lojas`):
+     * o log e o painel mostram "lojas-rede" e não "lojas", que pareceria o cadastro das lojas (chamado #64).
+     */
+    public ?string $nome = null;
+
     public function resumo(): string
     {
         $resumo = sprintf(
             '%s: %d enviados, %d criados, %d atualizados, %d sem mudança, %d recusados',
-            $this->rota, $this->total, $this->criados, $this->atualizados, $this->semMudanca, $this->totalRecusados,
+            $this->nome ?? $this->rota, $this->total, $this->criados, $this->atualizados, $this->semMudanca, $this->totalRecusados,
         );
         if ($this->iguais) {
             $resumo .= ", {$this->iguais} iguais à última vez (não enviados)";

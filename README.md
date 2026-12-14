@@ -264,6 +264,8 @@ para o monitor avisar; uma rota que falha não impede as outras.
 
 | Sinal | Causa provável | O que fazer |
 |---|---|---|
+| "HORUS_URL tem que terminar em /api/integracao/v1" | `HORUS_URL` só com o host | Completar com `/api/integracao/v1` no `.env` |
+| "ERP_PRIMEIRA_CARGA_DESDE inválida" | Data fora do formato | `AAAA-MM-DD` (ex.: `2026-11-01`) |
 | `Horus 401` | Token errado, revogado ou pausado | Conferir no admin (Integrações) e gerar outro |
 | `Horus 403` | Falta escopo no token | No `trade`, quase sempre `lojas:ler` (passo 3); no `horus:consultar-lojas`, `consultas_loja:escrever` |
 | `Horus 422` em toda a rota | Campo obrigatório faltando na consulta | Ler a mensagem; ajustar o `.sql` da rota |

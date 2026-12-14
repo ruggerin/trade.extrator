@@ -91,6 +91,8 @@ class RedeLojasTest extends TestCase
             'itens' => [['codigo_externo' => '100', 'codigo_externo_rede' => '12'], ['codigo_externo' => '200', 'codigo_externo_rede' => '7']],
         ]], $this->lotes);
         $this->assertSame(1, $resultado->foraDoHorus);
+        // O resumo (log e painel) diz "lojas-rede", não "lojas": o trade nunca manda o cadastro (chamado #64).
+        $this->assertStringStartsWith('lojas-rede: ', $resultado->resumo());
 
         // Só a loja que trocou de rede vai de novo.
         $this->lotes = [];

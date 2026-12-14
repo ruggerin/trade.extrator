@@ -24,6 +24,24 @@ class ClienteHorusTest extends TestCase
         return ['total' => $total, 'created' => $total - count($resultados), 'updated' => 0, 'unchanged' => 0, 'errors' => count($resultados), 'results' => $resultados];
     }
 
+    public function test_horus_url_sem_o_caminho_da_integracao_da_erro_claro(): void
+    {
+        config(['extrator.horus.token' => 't']);
+        foreach (['https://api.horus.teste', 'https://api.horus.teste/', 'https://api.horus.teste/api'] as $url) {
+            config(['extrator.horus.url' => $url]);
+            try {
+                ClienteHorus::daConfiguracao();
+                $this->fail("aceitou {$url}");
+            } catch (ErroHorus $e) {
+                $this->assertStringContainsString('HORUS_URL tem que terminar em /api/integracao/v1', $e->getMessage());
+            }
+        }
+        foreach (['https://api.horus.teste/api/integracao/v1', 'https://api.horus.teste/api/integracao/v1/'] as $url) {
+            config(['extrator.horus.url' => $url]);
+            $this->assertInstanceOf(ClienteHorus::class, ClienteHorus::daConfiguracao());
+        }
+    }
+
     public function test_divide_em_lotes_com_chave_por_lote_e_soma_os_recusados(): void
     {
         Http::fake([
