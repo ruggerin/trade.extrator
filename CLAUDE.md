@@ -135,7 +135,7 @@ C:/php/php.exe -c C:/php/php.ini -d extension=oci8_19 artisan horus:estrutura PC
   vendedor. Para levar a sequência do Winthor ao roteiro do promotor (parâmetro `ROTEIRO_ORDEM =
   SEQUENCIA` no Horus), falta decidir uma coisa com a pessoa: cada promotor segue um RCA específico?
   Não implemente sem essa resposta.
-- **Carteira:** `PCUSURCLI` (loja × RCA). A API **substitui a carteira inteira de cada loja que
+- **Carteira:** `PCCLIENT.CODUSUR1` e `CODUSUR2` (loja × RCA, `carteira.sql`), não a `PCUSURCLI`. A API **substitui a carteira inteira de cada loja que
   recebe**, por isso cada loja vai inteira num lote só (`pares_vendedor_loja`).
 - **Pedido do app para o Winthor:** fila de força de vendas, cabeçalho em `PCPEDCFV` e itens em
   `PCPEDIFV`, gravados com `IMPORTADO = 1`. Uma rotina do próprio Winthor importa. Valores de
