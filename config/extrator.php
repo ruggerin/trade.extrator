@@ -160,6 +160,9 @@ return [
         'rca_padrao' => env('ERP_CLIENTE_RCA_PADRAO'),
         'praca_padrao' => env('ERP_CLIENTE_PRACA_PADRAO'),
         'atividade_padrao' => env('ERP_CLIENTE_ATIVIDADE_PADRAO'),
+        // docs/197 no Horus: grava a rede do cadastro (CODREDE) pelo inserir-com-rede.sql. Desligado
+        // (padrão) = o inserir.sql de antes, cliente sem rede. NÃO testado no Winthor.
+        'enviar_rede' => (bool) env('ERP_CLIENTE_ENVIAR_REDE', false),
     ],
 
     // "Completar pelo ERP" do admin (docs/165 no Horus, Praxis #564): lê a fila de consultas no Horus,

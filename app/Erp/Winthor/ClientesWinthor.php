@@ -23,6 +23,13 @@ use RuntimeException;
  * do mesmo CNPJ (de outro cadastro, de outro canal, já importadas); só a linha deste pedido conta.
  * Gravar de novo não duplica (salvo depois de rejeitado, quando a linha é trocada pela versão
  * corrigida).
+ *
+ * Rede (docs/197 no Horus): com ERP_CLIENTE_ENVIAR_REDE ligado, o cliente vai para a fila com a rede
+ * escolhida no cadastro, pelo código da rede no ERP (:codrede = `rede_codigo_externo`, o CODREDE da
+ * PCREDECLIENTE que o próprio extrator mandou ao Horus). O INSERT passa a ser o inserir-com-rede.sql.
+ * Rede criada só no Horus (sem código) ou cadastro sem rede: :codrede vai nulo (cliente sem rede) e,
+ * no primeiro caso, o nome da rede vai na OBS para o cadastro do ERP acertar à mão. Desligado (padrão):
+ * o mesmo inserir.sql de antes, sem rede.
  */
 class ClientesWinthor
 {
@@ -52,6 +59,7 @@ class ClientesWinthor
         private readonly string $filialPadrao,
         private readonly string $fuso,
         private readonly array $padroes = [],
+        private readonly bool $enviarRede = false,
     ) {}
 
     public static function daConfiguracao(): self
@@ -66,6 +74,7 @@ class ClientesWinthor
                 'praca' => config('extrator.clientes_novos.praca_padrao'),
                 'atividade' => config('extrator.clientes_novos.atividade_padrao'),
             ],
+            (bool) config('extrator.clientes_novos.enviar_rede'),
         );
     }
 
@@ -97,12 +106,15 @@ class ClientesWinthor
         }
 
         $aprovado = filled($cliente['aprovado_em'] ?? null) ? Carbon::parse($cliente['aprovado_em']) : Carbon::now();
+        $codrede = $this->enviarRede ? $texto('rede_codigo_externo') : null;
+        $redeSoNoHorus = $this->enviarRede && $codrede === null && $texto('rede_descricao') !== null;
         // A referência vai primeiro: o corte do tamanho da OBS nunca a apaga.
         $obs = implode(' | ', array_filter([
             self::referencia($cliente),
             $texto('observacao'),
             filled($cliente['contato_nome'] ?? null) ? 'Contato: '.trim($cliente['contato_nome'].' '.($cliente['contato_telefone'] ?? '')) : null,
             filled($cliente['cnae'] ?? null) ? 'CNAE '.$cliente['cnae'] : null,
+            $redeSoNoHorus ? 'Rede: '.$texto('rede_descricao').' (sem código no ERP)' : null,
         ]));
 
         return [
@@ -132,6 +144,7 @@ class ClientesWinthor
             'codatv1' => $padrao('atividade'),
             'latitude' => isset($cliente['latitude']) ? (string) $cliente['latitude'] : null,
             'longitude' => isset($cliente['longitude']) ? (string) $cliente['longitude'] : null,
+            'codrede' => $codrede,
             'obs' => mb_substr($obs, 0, self::LIMITE_OBS),
             'dtinclusao' => $aprovado->setTimezone($this->fuso)->format('Y-m-d H:i:s'),
             'importado' => 1,
@@ -197,7 +210,7 @@ class ClientesWinthor
                 if ($existente) {
                     $this->executar('excluir', $valores, 'delete');
                 }
-                $this->executar('inserir', $valores, 'insert');
+                $this->executar($this->sqlDeInserir(), $valores, 'insert');
 
                 return true;
             });
@@ -284,6 +297,12 @@ class ClientesWinthor
         );
 
         return rtrim(trim(implode('', $linhas)), ';');
+    }
+
+    /** inserir-com-rede.sql com ERP_CLIENTE_ENVIAR_REDE ligado; inserir.sql (o de antes) desligado. */
+    public function sqlDeInserir(): string
+    {
+        return $this->enviarRede ? 'inserir-com-rede' : 'inserir';
     }
 
     private function temSql(string $nome): bool

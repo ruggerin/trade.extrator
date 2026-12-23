@@ -37,7 +37,7 @@ class EnvioClientesTest extends TestCase
         Schema::create('PCCLIENTFV', function ($t) {
             foreach (['CGCENT', 'TIPOFJ', 'CLIENTE', 'FANTASIA', 'IEENT', 'ENDERENT', 'NUMEROENT', 'COMPLEMENTOENT', 'BAIRROENT', 'MUNICENT',
                 'ESTENT', 'CEPENT', 'TELENT', 'EMAIL', 'EMAILNFE', 'PONTOREFER', 'CODUSUR1', 'CODPLPAG', 'CODCOB', 'CODFILIALNF', 'CODPRACA',
-                'CODATV1', 'LATITUDE', 'LONGITUDE', 'OBS', 'DTINCLUSAO', 'CODCLI', 'OBSERVACAO_PC'] as $c) {
+                'CODATV1', 'LATITUDE', 'LONGITUDE', 'OBS', 'DTINCLUSAO', 'CODCLI', 'OBSERVACAO_PC', 'CODREDE'] as $c) {
                 $t->string($c)->nullable();
             }
             $t->integer('IMPORTADO');
@@ -67,9 +67,9 @@ class EnvioClientesTest extends TestCase
         });
     }
 
-    private function winthor(array $padroes = ['praca' => '12', 'atividade' => '3'], ?string $pastaSql = null): ClientesWinthor
+    private function winthor(array $padroes = ['praca' => '12', 'atividade' => '3'], ?string $pastaSql = null, bool $enviarRede = false): ClientesWinthor
     {
-        return new ClientesWinthor('sqlite', $pastaSql ?? resource_path('sql/winthor/cliente-fv'), '1', 'America/Manaus', $padroes);
+        return new ClientesWinthor('sqlite', $pastaSql ?? resource_path('sql/winthor/cliente-fv'), '1', 'America/Manaus', $padroes, $enviarRede);
     }
 
     private function envio(): EnvioClientes
@@ -143,6 +143,45 @@ class EnvioClientesTest extends TestCase
         } catch (ClienteIncompleto $e) {
             $this->assertSame('Falta para gravar no Winthor: CNPJ/CPF, cidade, código do vendedor (RCA) de quem pediu.', $e->getMessage());
         }
+    }
+
+    // ——— Rede do cliente novo (docs/197 no Horus) ———
+
+    public function test_rede_desligada_grava_como_antes_sem_rede(): void
+    {
+        $cliente = $this->cliente(['rede_codigo_externo' => '12', 'rede_descricao' => 'Rede Silva']);
+        $winthor = $this->winthor();
+        $valores = $winthor->valores($cliente);
+
+        $this->assertSame('inserir', $winthor->sqlDeInserir());
+        $this->assertNull($valores['codrede']);
+        $this->assertStringNotContainsString('Rede', $valores['obs']);
+        $this->assertTrue($winthor->gravar($valores));
+        $this->assertNull(DB::table('PCCLIENTFV')->value('CODREDE'));
+        // O padrão da configuração é desligado.
+        $this->assertFalse((bool) config('extrator.clientes_novos.enviar_rede'));
+    }
+
+    public function test_rede_ligada_grava_o_codigo_do_erp_ou_vai_sem_rede(): void
+    {
+        $winthor = $this->winthor(enviarRede: true);
+        $this->assertSame('inserir-com-rede', $winthor->sqlDeInserir());
+
+        // Rede que veio do ERP: vai pelo código.
+        $this->assertTrue($winthor->gravar($winthor->valores($this->cliente(['rede_codigo_externo' => '12', 'rede_descricao' => 'Rede Silva']))));
+        $this->assertSame('12', DB::table('PCCLIENTFV')->where('CGCENT', '11.222.333/0001-81')->value('CODREDE'));
+
+        // Rede só do Horus: sem rede, com o nome na OBS para o cadastro do ERP acertar.
+        $soHorus = $winthor->valores($this->cliente(['uuid' => 'c-2', 'cnpj' => '11444777000161', 'cnpj_formatado' => '11.444.777/0001-61', 'rede_codigo_externo' => null, 'rede_descricao' => 'Rede do Bairro']));
+        $this->assertNull($soHorus['codrede']);
+        $this->assertStringEndsWith('Rede: Rede do Bairro (sem código no ERP)', $soHorus['obs']);
+        $this->assertTrue($winthor->gravar($soHorus));
+        $this->assertNull(DB::table('PCCLIENTFV')->where('CGCENT', '11.444.777/0001-61')->value('CODREDE'));
+
+        // Sem rede (ou API antiga, sem as chaves): nulo e nada na OBS.
+        $semRede = $winthor->valores($this->cliente(['uuid' => 'c-3']));
+        $this->assertNull($semRede['codrede']);
+        $this->assertStringNotContainsString('Rede', $semRede['obs']);
     }
 
     public function test_grava_na_fila_com_o_sql_isolado_e_devolve_recebido_ou_erro(): void

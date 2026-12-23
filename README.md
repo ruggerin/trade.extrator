@@ -519,6 +519,12 @@ Por fim tira da fila a linha dos cadastros que o gestor recusou depois do erro n
 - O que o Horus não tem vem do `.env`: `ERP_CLIENTE_PRACA_PADRAO`, `ERP_CLIENTE_ATIVIDADE_PADRAO` e
   `ERP_CLIENTE_RCA_PADRAO` (para quem pediu sem estar ligado a um vendedor e sem o gestor informar o
   vendedor ao aprovar). A região sugerida no Horus não vai: no Winthor ela sai da praça do `.env`.
+- **Rede (`ERP_CLIENTE_ENVIAR_REDE`, padrão `false`, docs/197 do Horus).** Ligado, o cliente vai com a
+  rede escolhida no cadastro do app, pelo código do ERP (`CODREDE`, o mesmo que `redes.sql` manda ao
+  Horus), usando `cliente-fv/inserir-com-rede.sql` no lugar do `inserir.sql`. Rede criada só no Horus
+  (sem código do ERP) vai sem rede e com o nome na `OBS`. **Nenhum SQL disso foi testado no Winthor**:
+  confira com `horus:estrutura PCCLIENTFV` se a fila tem `CODREDE` e se a importação a leva à
+  `PCCLIENT`. Desligado, nada muda.
 - A chave na fila é o CNPJ **mais** a referência `Horus <uuid>` no começo da `OBS` (o CNPJ pode
   repetir, chamado #36, e a fila pode ter linhas antigas do mesmo CNPJ): o pedido que já está lá não é
   gravado de novo; o rejeitado é trocado pelo corrigido; linha de outro cadastro nunca é usada nem
