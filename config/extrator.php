@@ -247,7 +247,11 @@ return [
         // o pedido e a entrega das lojas que já estão no Horus.
         // `primeira_carga`: sem marca ou no --completa, não lê antes de ERP_PRIMEIRA_CARGA_DESDE.
         'pedidos' => ['lote' => 100, 'incremental' => true, 'primeira_carga' => true, 'so_lojas_do_horus' => (bool) env('ERP_SO_LOJAS_DO_HORUS', env('EXTRATOR_PERFIL') === 'trade')],
-        'entregas' => ['lote' => 500, 'incremental' => true, 'primeira_carga' => true, 'so_interno' => ['codigo_externo_loja'], 'so_lojas_do_horus' => (bool) env('ERP_SO_LOJAS_DO_HORUS', env('EXTRATOR_PERFIL') === 'trade')],
+        // Critério de entregue (ERP_ENTREGA_CRITERIO): `previsao` (padrão, entregas.sql) usa a
+        // PCPEDC.DTENTREGA, que é a previsão: o pedido vira entregue no dia previsto, tenha chegado ou
+        // não. `carga_fechada` (entregas-carga-fechada.sql) só dá entregue quando a carga fecha
+        // (PCCARREG.DTFECHA), com a data e hora do fechamento: chega mais tarde, mas confirmada.
+        'entregas' => ['lote' => 500, 'incremental' => true, 'primeira_carga' => true, 'consulta' => env('ERP_ENTREGA_CRITERIO', 'previsao') === 'carga_fechada' ? 'entregas-carga-fechada' : 'entregas', 'so_interno' => ['codigo_externo_loja'], 'so_lojas_do_horus' => (bool) env('ERP_SO_LOJAS_DO_HORUS', env('EXTRATOR_PERFIL') === 'trade')],
         // Carteira loja × RCA para a empresa de trade (docs/129 F1): sem mexer no cadastro da loja,
         // só das lojas do Horus. Lê uma linha por loja (com a lista de RCAs) e manda um par por RCA,
         // nunca partindo a loja entre dois lotes: a API substitui a carteira de cada loja do lote.
