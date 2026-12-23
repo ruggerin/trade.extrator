@@ -153,7 +153,7 @@ class EnvioClientesTest extends TestCase
         $winthor = $this->winthor();
         $valores = $winthor->valores($cliente);
 
-        $this->assertSame('inserir', $winthor->sqlDeInserir());
+        $this->assertStringNotContainsString('CODREDE', $winthor->sqlDeInserir());
         $this->assertNull($valores['codrede']);
         $this->assertStringNotContainsString('Rede', $valores['obs']);
         $this->assertTrue($winthor->gravar($valores));
@@ -165,7 +165,7 @@ class EnvioClientesTest extends TestCase
     public function test_rede_ligada_grava_o_codigo_do_erp_ou_vai_sem_rede(): void
     {
         $winthor = $this->winthor(enviarRede: true);
-        $this->assertSame('inserir-com-rede', $winthor->sqlDeInserir());
+        $this->assertMatchesRegularExpression('/IMPORTADO, CODREDE\s*\) VALUES .*:importado, :codrede\s*\)$/s', $winthor->sqlDeInserir());
 
         // Rede que veio do ERP: vai pelo código.
         $this->assertTrue($winthor->gravar($winthor->valores($this->cliente(['rede_codigo_externo' => '12', 'rede_descricao' => 'Rede Silva']))));
@@ -182,6 +182,62 @@ class EnvioClientesTest extends TestCase
         $semRede = $winthor->valores($this->cliente(['uuid' => 'c-3']));
         $this->assertNull($semRede['codrede']);
         $this->assertStringNotContainsString('Rede', $semRede['obs']);
+    }
+
+    /** Pasta ERP_SQL_CLIENTES com os SQL padrão e o inserir.sql trocado pelo da base. */
+    private function pastaComInserir(string $inserir): string
+    {
+        $pasta = $this->pasta.DIRECTORY_SEPARATOR.'sql-'.uniqid();
+        mkdir($pasta, 0777, true);
+        foreach (glob(resource_path('sql/winthor/cliente-fv/*.sql')) as $arquivo) {
+            copy($arquivo, $pasta.DIRECTORY_SEPARATOR.basename($arquivo));
+        }
+        file_put_contents($pasta.'/inserir.sql', $inserir);
+
+        return $pasta;
+    }
+
+    public function test_rede_ligada_usa_o_inserir_sql_ajustado_da_base(): void
+    {
+        // A base tirou LATITUDE/LONGITUDE (não existem) e incluiu uma coluna obrigatória fixa.
+        $pasta = $this->pastaComInserir(<<<'SQL'
+            -- ajustado na base: sem LATITUDE/LONGITUDE, com OBSERVACAO_PC obrigatória
+            INSERT INTO PCCLIENTFV (
+                CGCENT, TIPOFJ, CLIENTE, FANTASIA, ENDERENT, MUNICENT, ESTENT, CODUSUR1, CODPRACA, CODATV1,
+                OBS, DTINCLUSAO, IMPORTADO, OBSERVACAO_PC
+            ) VALUES (
+                :cgcent, :tipofj, UPPER(:cliente), UPPER(:fantasia), UPPER(:enderent), UPPER(:municent), :estent, :codusur1, :codpraca, :codatv1,
+                :obs, :dtinclusao, :importado, 'HORUS'
+            );
+            SQL);
+        $winthor = $this->winthor(pastaSql: $pasta, enviarRede: true);
+
+        $this->assertTrue($winthor->gravar($winthor->valores($this->cliente(['rede_codigo_externo' => '12', 'rede_descricao' => 'Rede Silva']))));
+        $linha = DB::table('PCCLIENTFV')->first();
+        $this->assertSame(['12', 'HORUS', null], [$linha->CODREDE, $linha->OBSERVACAO_PC, $linha->LATITUDE]);
+        // Desligado, o mesmo arquivo vai como está, sem rede.
+        $this->assertStringNotContainsString('CODREDE', $this->winthor(pastaSql: $pasta)->sqlDeInserir());
+    }
+
+    public function test_rede_ligada_respeita_inserir_com_rede_e_inserir_que_ja_tem_codrede(): void
+    {
+        $proprio = "INSERT INTO PCCLIENTFV (CGCENT, OBS, IMPORTADO, CODREDE) VALUES (:cgcent, :obs, :importado, NVL(:codrede, '0'))";
+        $pasta = $this->pastaComInserir($proprio);
+        $this->assertSame($proprio, $this->winthor(pastaSql: $pasta, enviarRede: true)->sqlDeInserir());
+
+        file_put_contents($pasta.'/inserir-com-rede.sql', "INSERT INTO PCCLIENTFV (CGCENT, CODREDE) VALUES (:cgcent, :codrede)\n");
+        $this->assertSame('INSERT INTO PCCLIENTFV (CGCENT, CODREDE) VALUES (:cgcent, :codrede)', $this->winthor(pastaSql: $pasta, enviarRede: true)->sqlDeInserir());
+        // O arquivo à parte só vale com a rede ligada.
+        $this->assertSame($proprio, $this->winthor(pastaSql: $pasta)->sqlDeInserir());
+    }
+
+    public function test_rede_ligada_com_inserir_fora_do_formato_avisa(): void
+    {
+        $pasta = $this->pastaComInserir("INSERT INTO PCCLIENTFV SELECT :cgcent, :obs FROM DUAL");
+
+        $this->expectException(RuntimeException::class);
+        $this->expectExceptionMessage('inserir-com-rede.sql');
+        $this->winthor(pastaSql: $pasta, enviarRede: true)->sqlDeInserir();
     }
 
     public function test_grava_na_fila_com_o_sql_isolado_e_devolve_recebido_ou_erro(): void

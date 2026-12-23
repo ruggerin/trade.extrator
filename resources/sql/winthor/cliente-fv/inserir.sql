@@ -34,6 +34,12 @@
 --   :obs              referência do Horus + observação do vendedor + contato + CNAE (até 4000)
 --   :dtinclusao       data e hora da aprovação, no fuso da empresa (AAAA-MM-DD HH:MM:SS)
 --   :importado        1 = pendente (mesma convenção da PCPEDCFV — A VALIDAR)
+--   :codrede          só com ERP_CLIENTE_ENVIAR_REDE=true (docs/197 no Horus): código da rede no ERP
+--                     (PCREDECLIENTE.CODREDE) da rede escolhida no Horus; nulo sem rede ou com rede só do
+--                     Horus (o nome vai na :obs). Não precisa pôr aqui: ligado, o extrator acrescenta CODREDE e
+--                     :codrede no fim das duas listas DESTE arquivo (com os seus ajustes). Para outro
+--                     formato, crie inserir-com-rede.sql nesta pasta, que passa a ser usado no lugar.
+--                     A VALIDAR NO WINTHOR: a PCCLIENTFV tem CODREDE e a importação a leva à PCCLIENT?
 INSERT INTO PCCLIENTFV (
     CGCENT, TIPOFJ, CLIENTE, FANTASIA, IEENT,
     ENDERENT, NUMEROENT, COMPLEMENTOENT, BAIRROENT, MUNICENT, ESTENT, CEPENT,

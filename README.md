@@ -521,7 +521,9 @@ Por fim tira da fila a linha dos cadastros que o gestor recusou depois do erro n
   vendedor ao aprovar). A região sugerida no Horus não vai: no Winthor ela sai da praça do `.env`.
 - **Rede (`ERP_CLIENTE_ENVIAR_REDE`, padrão `false`, docs/197 do Horus).** Ligado, o cliente vai com a
   rede escolhida no cadastro do app, pelo código do ERP (`CODREDE`, o mesmo que `redes.sql` manda ao
-  Horus), usando `cliente-fv/inserir-com-rede.sql` no lugar do `inserir.sql`. Rede criada só no Horus
+  Horus): o extrator acrescenta `CODREDE` / `:codrede` no fim das listas do **mesmo** `cliente-fv/inserir.sql`
+  (com os ajustes de colunas que a base já fez nele, no lugar ou na pasta `ERP_SQL_CLIENTES`). Se a base
+  precisar de outro formato, um `inserir-com-rede.sql` na mesma pasta é usado no lugar. Rede criada só no Horus
   (sem código do ERP) vai sem rede e com o nome na `OBS`. **Nenhum SQL disso foi testado no Winthor**:
   confira com `horus:estrutura PCCLIENTFV` se a fila tem `CODREDE` e se a importação a leva à
   `PCCLIENT`. Desligado, nada muda.

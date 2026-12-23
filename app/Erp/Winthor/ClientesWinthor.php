@@ -26,7 +26,9 @@ use RuntimeException;
  *
  * Rede (docs/197 no Horus): com ERP_CLIENTE_ENVIAR_REDE ligado, o cliente vai para a fila com a rede
  * escolhida no cadastro, pelo código da rede no ERP (:codrede = `rede_codigo_externo`, o CODREDE da
- * PCREDECLIENTE que o próprio extrator mandou ao Horus). O INSERT passa a ser o inserir-com-rede.sql.
+ * PCREDECLIENTE que o próprio extrator mandou ao Horus). O INSERT é o próprio inserir.sql da pasta (com
+ * os ajustes que a base já fez nele) com CODREDE / :codrede no fim das listas; se a pasta tiver um
+ * inserir-com-rede.sql, ele é usado no lugar (para a base que precisa de outro formato).
  * Rede criada só no Horus (sem código) ou cadastro sem rede: :codrede vai nulo (cliente sem rede) e,
  * no primeiro caso, o nome da rede vai na OBS para o cadastro do ERP acertar à mão. Desligado (padrão):
  * o mesmo inserir.sql de antes, sem rede.
@@ -210,7 +212,7 @@ class ClientesWinthor
                 if ($existente) {
                     $this->executar('excluir', $valores, 'delete');
                 }
-                $this->executar($this->sqlDeInserir(), $valores, 'insert');
+                $this->executar('inserir', $valores, 'insert', $this->sqlDeInserir());
 
                 return true;
             });
@@ -264,9 +266,9 @@ class ClientesWinthor
      *
      * @param  array<string, scalar|null>  $valores
      */
-    private function executar(string $nome, array $valores, string $tipo): mixed
+    private function executar(string $nome, array $valores, string $tipo, ?string $sql = null): mixed
     {
-        $sql = $this->sql($nome);
+        $sql ??= $this->sql($nome);
         $semTexto = preg_replace("/'(?:[^']|'')*'/", "''", $sql);
         preg_match_all('/(?<![:\w]):([a-z_][a-z0-9_]*)/i', $semTexto, $m);
         $binds = [];
@@ -299,10 +301,33 @@ class ClientesWinthor
         return rtrim(trim(implode('', $linhas)), ';');
     }
 
-    /** inserir-com-rede.sql com ERP_CLIENTE_ENVIAR_REDE ligado; inserir.sql (o de antes) desligado. */
+    /**
+     * O INSERT da fila. Desligado o ERP_CLIENTE_ENVIAR_REDE: o inserir.sql, como antes. Ligado: o
+     * inserir-com-rede.sql, se a pasta tiver um; senão o MESMO inserir.sql (com os ajustes de colunas que a
+     * base fez nele, no lugar ou na pasta ERP_SQL_CLIENTES) com CODREDE e :codrede no fim das duas listas.
+     * Assim ligar a rede não troca o SQL já validado por uma cópia genérica. Se o inserir.sql já usa
+     * :codrede, vai como está.
+     */
     public function sqlDeInserir(): string
     {
-        return $this->enviarRede ? 'inserir-com-rede' : 'inserir';
+        if (! $this->enviarRede) {
+            return $this->sql('inserir');
+        }
+        if ($this->temSql('inserir-com-rede')) {
+            return $this->sql('inserir-com-rede');
+        }
+        $sql = $this->sql('inserir');
+        if (preg_match('/(?<![:\w]):codrede\b/i', $sql)) {
+            return $sql;
+        }
+        // INSERT INTO <tabela> (<colunas sem parênteses>) VALUES (<valores>) — o último ")" fecha os valores.
+        $padrao = '/^(\s*INSERT\s+INTO\s+[^\s(]+\s*\()([^()]*?)(\s*\)\s*VALUES\s*\()(.*?)(\s*\)\s*)$/is';
+        if (! preg_match($padrao, $sql, $m)) {
+            throw new RuntimeException('ERP_CLIENTE_ENVIAR_REDE ligado, mas o inserir.sql não está no formato INSERT INTO ... (colunas) VALUES (valores): '
+                .'inclua CODREDE / :codrede nele ou crie o inserir-com-rede.sql na mesma pasta (docs/197).');
+        }
+
+        return $m[1].$m[2].', CODREDE'.$m[3].$m[4].', :codrede'.$m[5];
     }
 
     private function temSql(string $nome): bool
