@@ -157,6 +157,15 @@ leitura de pedidos e entregas (e todo `--completa` dessas rotas) lê a `PCPEDC` 
 Certa isso passou de 15 minutos. Com ela, também não vai entrega de pedido anterior à data, que o
 Horus recusaria por não conhecer o pedido. Os outros incrementais (títulos e preços) não usam a data.
 
+Empresa de trade (`ERP_SO_LOJAS_DO_HORUS`): o pedido de loja que ainda não está no Horus fica de fora.
+Quando a loja entra depois, os pedidos dela anteriores à marca não vão sozinhos, mas a entrega (lida
+pela data da entrega ou do fechamento da carga) vai, e o Horus responde "Pedido N não encontrado:
+envie o pedido antes da entrega" (chamado #112). Para isso, ligue `ERP_HISTORICO_LOJA_NOVA=true`:
+a cada execução de `pedidos` e `entregas`, a loja nova no Horus tem o histórico dela reenviado desde
+`ERP_PRIMEIRA_CARGA_DESDE` (a primeira execução com a opção só anota as lojas vistas). No Horus, o
+parâmetro `ENTREGA_AGUARDA_PEDIDO` guarda a entrega que chegar antes do pedido (resposta `pending`,
+contada no resumo como "aguardando o pedido no Horus") em vez de recusar.
+
 ```bash
 php artisan horus:sincronizar --completa
 ```

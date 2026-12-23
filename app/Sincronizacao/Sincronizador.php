@@ -113,6 +113,9 @@ class Sincronizador
             }
             $resultado = $this->horus->enviar($config['endpoint'] ?? $rota, $itens, $lote, $simular, aoRecusar: $this->registrador($rota, $inicio, $simular));
             $resultado->foraDoHorus = $foraDoHorus;
+            if (($config['historico_loja_nova'] ?? false) && ($config['so_lojas_do_horus'] ?? false) && ! $completa) {
+                $this->historicoDeLojasNovas($rota, $config, $lote, $simular, $inicio, $resultado);
+            }
         } else {
             $resultado = $this->comparada($rota, $config, $lote, $completa, $simular, $inativarSumidos, $inicio);
         }
@@ -328,6 +331,52 @@ class Sincronizador
         $remover = array_flip($campos);
         foreach ($itens as $item) {
             yield array_diff_key($item, $remover);
+        }
+    }
+
+    /**
+     * Histórico da loja que entrou no Horus (`historico_loja_nova`, ERP_HISTORICO_LOJA_NOVA, docs/196
+     * no repositório do Horus, chamado #112). Com `so_lojas_do_horus`, o pedido de loja que ainda não
+     * estava no Horus fica de fora e a marca anda: quando a loja chega depois, os pedidos dela
+     * anteriores à marca nunca vão, mas a entrega (lida pela data da entrega ou do fechamento da
+     * carga, dias depois) vai, e o Horus a recusa ("envie o pedido antes da entrega").
+     *
+     * Aqui a rota guarda as lojas do Horus que já viu (retrato `<rota>-lojas-do-horus`); loja nova
+     * desde a última execução faz a MESMA consulta da rota ser lida desde a primeira carga
+     * (ERP_PRIMEIRA_CARGA_DESDE, ou o histórico inteiro sem ela, como no --completa) só para essas
+     * lojas. Na primeira execução com a opção ligada só grava as lojas vistas (sem reenvio).
+     * O que já está no Horus volta `unchanged`. Simulação não grava o retrato.
+     */
+    private function historicoDeLojasNovas(string $rota, array $config, int $lote, bool $simular, CarbonInterface $inicio, ResultadoEnvio $resultado): void
+    {
+        $atuais = $this->lojasDoHorus ?? [];
+        if (! $atuais) {
+            // Lista vazia (Horus sem lojas ou leitura sem resultado): não troca o retrato, senão
+            // todas as lojas pareceriam novas na próxima vez.
+            return;
+        }
+        $retrato = $rota.'-lojas-do-horus';
+        $vistas = $this->estado->retrato($retrato);
+        $novas = $vistas ? array_diff_key($atuais, $vistas) : [];
+
+        if ($novas) {
+            $campo = $config['campo_loja'] ?? 'codigo_externo_loja';
+            $itens = (function () use ($config, $rota, $novas, $campo) {
+                foreach ($this->fonte->ler($config['consulta'] ?? $rota, $this->primeiraCarga) as $item) {
+                    if (isset($novas[(string) ($item[$campo] ?? '')])) {
+                        yield $item;
+                    }
+                }
+            })();
+            if ($config['so_interno'] ?? []) {
+                $itens = $this->semCamposInternos($itens, (array) $config['so_interno']);
+            }
+            $resultado->juntar($this->horus->enviar($config['endpoint'] ?? $rota, $itens, $lote, $simular, aoRecusar: $this->registrador($rota, $inicio, $simular)));
+            $resultado->lojasNovas = count($novas);
+        }
+
+        if (! $simular) {
+            $this->estado->gravarRetrato($retrato, array_map(fn () => '1', $atuais));
         }
     }
 

@@ -40,6 +40,15 @@ class ResultadoEnvio
     public int $totalRecusados = 0;
 
     /**
+     * Itens que o Horus aceitou e guardou à espera de outro (`pending`: a entrega de pedido que
+     * ainda não chegou, com ENTREGA_AGUARDA_PEDIDO ligado no Horus, docs/196). Não são recusados.
+     */
+    public int $aguardando = 0;
+
+    /** `historico_loja_nova`: lojas que entraram no Horus e tiveram o histórico da rota reenviado. */
+    public int $lojasNovas = 0;
+
+    /**
      * Amostra: os primeiros AMOSTRA_RECUSADOS recusados. A lista inteira foi para `$aoRecusar`.
      *
      * @var list<array{codigo: ?string, mensagem: string, item: array<string, mixed>}>
@@ -61,6 +70,7 @@ class ResultadoEnvio
         $this->criados += (int) ($resposta['created'] ?? 0);
         $this->atualizados += (int) ($resposta['updated'] ?? 0);
         $this->semMudanca += (int) ($resposta['unchanged'] ?? 0);
+        $this->aguardando += (int) ($resposta['pending'] ?? 0);
         $recusados = [];
         foreach ($resposta['results'] ?? [] as $r) {
             if (($r['result'] ?? null) === 'error') {
@@ -87,6 +97,7 @@ class ResultadoEnvio
         $this->criados += $outro->criados;
         $this->atualizados += $outro->atualizados;
         $this->semMudanca += $outro->semMudanca;
+        $this->aguardando += $outro->aguardando;
         // Os recusados do outro já foram para o `$aoRecusar` dele.
         $this->guardarAmostra($outro->recusados, $outro->totalRecusados);
     }
@@ -113,6 +124,12 @@ class ResultadoEnvio
             '%s: %d enviados, %d criados, %d atualizados, %d sem mudança, %d recusados',
             $this->nome ?? $this->rota, $this->total, $this->criados, $this->atualizados, $this->semMudanca, $this->totalRecusados,
         );
+        if ($this->aguardando) {
+            $resumo .= ", {$this->aguardando} aguardando o pedido no Horus (entram quando ele chegar)";
+        }
+        if ($this->lojasNovas) {
+            $resumo .= ", histórico de {$this->lojasNovas} loja(s) nova(s) no Horus reenviado";
+        }
         if ($this->iguais) {
             $resumo .= ", {$this->iguais} iguais à última vez (não enviados)";
         }
