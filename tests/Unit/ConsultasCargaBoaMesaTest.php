@@ -59,14 +59,34 @@ class ConsultasCargaBoaMesaTest extends TestCase
     {
         $sql = $this->sql('lojas');
 
-        $this->assertStringContainsString("TRIM(REGEXP_SUBSTR(C.EMAILNFE, '[^;,]+', 1, 1)) AS EMAIL_NFE", $sql);
+        // Chamado #35 (e795cbb): o primeiro token separado por ; , espaço ou quebra de linha, e só se
+        // tiver formato de e-mail; senão vai nulo (a API recusaria a loja inteira por este campo).
+        $token = "REGEXP_SUBSTR(C.EMAILNFE, '[^;,[:space:]]+', 1, 1)";
+        $formato = '^[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,}$';
+        $this->assertStringContainsString("CASE WHEN REGEXP_LIKE({$token},", $sql);
+        $this->assertStringContainsString("'{$formato}')", $sql);
+        $this->assertStringContainsString("THEN {$token} END AS EMAIL_NFE", $sql);
+        $this->assertStringNotContainsString("REGEXP_SUBSTR(C.EMAILNFE, '[^;,]+', 1, 1)", $sql);
         $this->assertStringContainsString('A.RAMO         AS RAMO_ATIVIDADE', $sql);
 
         // O mesmo padrão em PHP, para os casos do chamado.
-        $primeiro = fn (string $v) => preg_match('/[^;,]+/', $v, $m) ? trim($m[0]) : null;
+        $primeiro = function (string $v) use ($formato): ?string {
+            if (! preg_match('/[^;,\s]+/', $v, $m)) {
+                return null;
+            }
+
+            return preg_match('/'.$formato.'/', $m[0]) ? $m[0] : null;
+        };
         $this->assertSame('nf@loja.com', $primeiro('nf@loja.com; fin@loja.com'));
         $this->assertSame('nf@loja.com', $primeiro('nf@loja.com,fin@loja.com'));
         $this->assertSame('nf@loja.com', $primeiro(' nf@loja.com '));
+        $this->assertSame('nf@loja.com', $primeiro("nf@loja.com\nfin@loja.com"));
+        $this->assertSame('nf@loja.com.br', $primeiro('nf@loja.com.br fin@loja.com'));
+        $this->assertNull($primeiro('nao tem'));
+        $this->assertNull($primeiro('S'));
+        $this->assertNull($primeiro('@'));
+        $this->assertNull($primeiro('nf@loja'));
+        $this->assertNull($primeiro(''));
     }
 
     public function test_produto_vai_com_o_departamento_da_secao_e_sem_multiplo_zero(): void
